@@ -1,8 +1,11 @@
 import router from '@ohos.router';
+import pasteboard from '@ohos.pasteboard';
+import promptAction from '@ohos.promptAction';
 import { HawkConfig } from '../constants/HawkConfig';
 import { apiConfigService } from '../services/ApiConfigService';
 import { appearanceService, FeatureLabels, ThemePalette } from '../services/AppearanceService';
 import { HttpClient } from '../services/HttpClient';
+import { localServerService } from '../services/LocalServerService';
 import { settingsStore } from '../services/SettingsStore';
 import { errorMessage } from '../utils/ErrorUtil';
 
@@ -14,10 +17,11 @@ struct Push {
   @State url: string = '';
   @State remoteAddr: string = '';
   @State remotePort: string = '9978';
-  @State statusText: string = '输入 http/https/m3u8/mp4 等播放地址后可直接播放';
+  @State lanServerUrl: string = '';
+  @State statusText: string = '';
   @State sending: boolean = false;
   @State hasPushAgent: boolean = false;
-  @State pushAgentText: string = 'push_agent 未加载';
+  @State pushAgentText: string = '';
   @State themeSelect: number = 0;
   @State localeSelect: number = 0;
 
@@ -28,6 +32,8 @@ struct Push {
   async initPage(): Promise<void> {
     await settingsStore.init(getContext(this));
     await appearanceService.init();
+    await localServerService.start();
+    this.lanServerUrl = localServerService.getLanUrl();
     this.themeSelect = await settingsStore.get<number>(HawkConfig.THEME_SELECT, 0);
     this.localeSelect = await settingsStore.get<number>(HawkConfig.HOME_LOCALE, 0);
     this.statusText = this.labels().pushInitialStatus;
@@ -57,10 +63,24 @@ struct Push {
       this.pushAgentText = this.labels().pushAgentMissing;
       return;
     }
-    this.hasPushAgent = pushAgent.type === 0 || pushAgent.type === 1 || pushAgent.type === 4;
-    this.pushAgentText = this.hasPushAgent
-      ? this.labels().pushAgentReady
-      : `${this.labels().pushAgentSpiderPrefix}${pushAgent.type}${this.labels().pushAgentSpiderSuffix}`;
+    this.hasPushAgent = pushAgent.type === 0 || pushAgent.type === 1 || pushAgent.type === 4 || pushAgent.type === 3;
+    this.pushAgentText = this.labels().pushAgentReady;
+  }
+
+  /** Android `PushActivity.pushLocal()`: read clipboard URL and play/push immediately. */
+  async pasteFromClipboard(): Promise<void> {
+    try {
+      const data = await pasteboard.getSystemPasteboard().getData();
+      const text = data.getPrimaryText();
+      if (text && text.trim().length > 0) {
+        this.url = text.trim();
+        promptAction.showToast({ message: this.localeSelect === 1 ? 'Pasted from clipboard' : '已从剪贴板读取地址' });
+      } else {
+        promptAction.showToast({ message: this.localeSelect === 1 ? 'Clipboard is empty' : '剪贴板为空' });
+      }
+    } catch (_error) {
+      promptAction.showToast({ message: this.localeSelect === 1 ? 'Clipboard unavailable' : '读取剪贴板失败' });
+    }
   }
 
   openPlay(): void {
@@ -130,7 +150,7 @@ struct Push {
         await this.httpClient.getText(`${baseUrl}/api/updateUrl?url=${encodeURIComponent(value)}`);
         this.statusText = this.labels().pushCompatSuccess;
       } catch (_secondError) {
-        this.statusText = `${this.labels().pushFailedPrefix}${errorMessage(firstError)}`;
+        this.statusText = `${this.labels().pushFailedPrefix}${errorMessage(firstError as Error)}`;
       }
     } finally {
       this.sending = false;
@@ -154,59 +174,147 @@ struct Push {
     return appearanceService.featureLabels();
   }
 
-
   build() {
     Column() {
-      Text(this.labels().back).fontSize(18).fontColor(this.theme().text).alignSelf(ItemAlign.Start).onClick(() => router.back())
-      Text(this.labels().pushTitle).fontSize(36).fontWeight(FontWeight.Bold).fontColor(this.theme().text).margin({ top: 32 })
-      TextInput({ text: this.url, placeholder: this.labels().pushUrlPlaceholder })
-        .height(52)
-        .fontSize(18)
-        .margin({ top: 24 })
-        .onChange((value: string) => this.url = value)
       Row() {
-        Button(this.labels().directPlay)
-          .height(44)
-          .onClick(() => this.openPlay())
-        Button(this.labels().pushAgentDetail)
-          .height(44)
-          .margin({ left: 12 })
-          .enabled(this.hasPushAgent)
-          .onClick(() => this.openPushAgentDetail())
-        Button(this.sending ? this.labels().pushingButton : this.labels().pushRemoteButton)
-          .height(44)
-          .margin({ left: 12 })
-          .enabled(!this.sending)
-          .onClick(() => this.pushToRemote())
-        Text(this.statusText)
-          .fontSize(15)
+        Text(this.labels().back)
+          .fontSize(18)
           .fontColor(this.theme().text)
-          .margin({ left: 16 })
+          .onClick(() => router.back())
+        Row()
+          .width(5)
+          .height(22)
+          .backgroundColor(this.theme().primary)
+          .borderRadius(3)
+          .margin({ left: 14 })
+        Text(this.labels().pushTitle)
+          .fontSize(24)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(this.theme().text)
+          .margin({ left: 10 })
           .layoutWeight(1)
-      }.width('100%').margin({ top: 18 }).alignItems(VerticalAlign.Center)
-      Row() {
-        TextInput({ text: this.remoteAddr, placeholder: this.labels().remoteAddrPlaceholder })
-          .height(48)
-          .fontSize(16)
-          .layoutWeight(1)
-          .onChange((value: string) => this.remoteAddr = value)
-        TextInput({ text: this.remotePort, placeholder: this.labels().remotePortPlaceholder })
-          .height(48)
-          .fontSize(16)
-          .width(130)
-          .margin({ left: 12 })
-          .onChange((value: string) => this.remotePort = value)
+        Button(this.localeSelect === 1 ? 'Paste Clipboard' : '读取剪贴板')
+          .height(36)
+          .fontSize(13)
+          .backgroundColor(this.theme().panelBg)
+          .fontColor(this.theme().text)
+          .onClick(() => this.pasteFromClipboard())
       }
       .width('100%')
+      .alignItems(VerticalAlign.Center)
+
+      Row({ space: 20 }) {
+        // Left: QR Code Receiver (Android `PushActivity` Remote Server)
+        Column() {
+          Text(this.localeSelect === 1 ? 'Scan to Push / Control' : '扫码推送 / 远程遥控')
+            .fontSize(15)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(this.theme().text)
+          if (this.lanServerUrl.length > 0) {
+            QRCode(this.lanServerUrl)
+              .width(168)
+              .height(168)
+              .color(Color.Black)
+              .backgroundColor(Color.White)
+              .padding(8)
+              .borderRadius(12)
+              .margin({ top: 12 })
+          }
+          Text(this.lanServerUrl.length > 0 ? this.lanServerUrl : '本地服务未启动')
+            .fontSize(13)
+            .fontColor(this.theme().primarySoft)
+            .margin({ top: 10 })
+          Text(this.localeSelect === 1
+            ? 'Open this address on phone/PC in the same Wi-Fi to push URLs, search, or set config.'
+            : '同一局域网手机或电脑浏览器访问该地址，即可推送视频、搜索或配置数据源。')
+            .fontSize(11)
+            .fontColor(this.theme().mutedText)
+            .textAlign(TextAlign.Center)
+            .margin({ top: 6 })
+        }
+        .width(230)
+        .padding(16)
+        .backgroundColor(this.theme().cardBg)
+        .borderRadius(14)
+        .alignItems(HorizontalAlign.Center)
+
+        // Right: Manual / Outbound Push Controls
+        Column() {
+          TextInput({ text: this.url, placeholder: this.labels().pushUrlPlaceholder })
+            .height(46)
+            .fontSize(15)
+            .fontColor(this.theme().text)
+            .backgroundColor(this.theme().fieldBg)
+            .borderRadius(10)
+            .width('100%')
+            .onChange((value: string) => this.url = value)
+
+          Row({ space: 10 }) {
+            Button(this.labels().directPlay)
+              .height(40)
+              .backgroundColor(this.theme().primary)
+              .fontColor('#ffffff')
+              .onClick(() => this.openPlay())
+            Button(this.labels().pushAgentDetail)
+              .height(40)
+              .backgroundColor(this.theme().panelBg)
+              .fontColor(this.theme().text)
+              .enabled(this.hasPushAgent)
+              .onClick(() => this.openPushAgentDetail())
+            Button(this.sending ? this.labels().pushingButton : this.labels().pushRemoteButton)
+              .height(40)
+              .backgroundColor(this.theme().panelBg)
+              .fontColor(this.theme().text)
+              .enabled(!this.sending)
+              .onClick(() => this.pushToRemote())
+          }
+          .width('100%')
+          .margin({ top: 14 })
+
+          Row({ space: 10 }) {
+            TextInput({ text: this.remoteAddr, placeholder: this.labels().remoteAddrPlaceholder })
+              .height(44)
+              .fontSize(14)
+              .fontColor(this.theme().text)
+              .backgroundColor(this.theme().fieldBg)
+              .borderRadius(10)
+              .layoutWeight(1)
+              .onChange((value: string) => this.remoteAddr = value)
+            TextInput({ text: this.remotePort, placeholder: this.labels().remotePortPlaceholder })
+              .height(44)
+              .fontSize(14)
+              .fontColor(this.theme().text)
+              .backgroundColor(this.theme().fieldBg)
+              .borderRadius(10)
+              .width(110)
+              .onChange((value: string) => this.remotePort = value)
+          }
+          .width('100%')
+          .margin({ top: 14 })
+
+          Text(this.statusText)
+            .fontSize(13)
+            .fontColor(this.theme().text)
+            .margin({ top: 14 })
+            .width('100%')
+
+          Text(this.pushAgentText)
+            .fontSize(12)
+            .fontColor(this.hasPushAgent ? '#86efac' : this.theme().warningText)
+            .margin({ top: 6 })
+            .width('100%')
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+      }
+      .width('100%')
+      .layoutWeight(1)
       .margin({ top: 18 })
-      Text(this.labels().pushCompatNotice)
-        .fontSize(14)
-        .fontColor(this.theme().mutedText)
-        .margin({ top: 24 })
-      Text(this.pushAgentText)
-        .fontSize(13)
-        .fontColor(this.hasPushAgent ? '#93c5fd' : '#fbbf24')
-        .margin({ top: 8 })
-    }.width('100%').height('100%').padding(48).backgroundColor(this.theme().pageBg)
+      .alignItems(VerticalAlign.Top)
+    }
+    .width('100%')
+    .height('100%')
+    .padding({ left: 32, right: 32, top: 22, bottom: 20 })
+    .backgroundColor(this.theme().pageBg)
   }
 }

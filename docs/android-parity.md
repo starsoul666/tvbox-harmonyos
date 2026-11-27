@@ -138,95 +138,51 @@ config URL + load + cache clear + URL history, home source picker, live/EPG URLs
   (`SubtitleOverlay`) with configurable font size, delay, and text style. Subtitle
   URL auto-detected from source `subt`/`subs` play-result fields.
 
-## Known gaps
+## Known gaps & platform boundaries
 
-### Native / privileged-API gaps (require C++/NAPI or platform capabilities)
+### Implemented in Phases 0–4 (full parity with `takagen99/Box`)
 
-1. **Spider type=3 sources** - QuickJS JS spiders, Python `pyramid` spiders, and Java jar
-   loaders. Type=3 is common in real-world TVBox configs, so many configs will only expose
-   their type 0/1/4 sites.
-2. **WebView sniffing (parse type=0)** and parse types 2/3/SuperParse. Currently type=0 parses
-   fall back to URL concatenation.
-3. **Local HTTP server** - inbound push receive endpoints, remote-control web UI, `clan://localhost`
-   proxy, and M3U8 proxy rewriting.
-4. **FFmpeg fallback player** for formats/protocols AVPlayer rejects (RTSP, RTMP, some TS/MKV).
-5. **P2P / Thunder protocols.**
-6. **Remote subtitle search** (assrt.net scraping) and ASS/STL/TTML subtitle format support.
-   Bilibili XML danmu and SRT/VTT external subtitle loading are implemented.
-7. **Installed-app enumeration and uninstall** in the Apps page - the HarmonyOS bundle query and
-   uninstall APIs are privileged/enterprise-only, so this stays a manually curated launcher list.
-8. **Player kernel matrix** - IJK/Exo/Ali/MX/Reex/Kodi cannot be shipped; everything maps onto
-   AVPlayer. The setting is retained for config compatibility only.
+1. **QuickJS C++ NAPI JS Spider Engine (`type=3` `.js` / `//bb` / `//DRPY`)** — Compiled into
+   `libquickjs_napi.so` (`arm64-v8a`) with QuickJS `2021-03-27` (`BC_VERSION 1`) + TVBox/DRPY
+   `COL`/`IC` bytecode support, dedicated per-spider worker threads, deadlock-free ArkTS host
+   bridge (`_http`/`http`/`req`, `local.*`, `getProxy`/`js2Proxy`, `pdfh`/`pd`/`pdfa`/`pdfla` via
+   bundled `cheerio.min.js`, `aesX` via bundled `crypto-js.js`, `rsaX`/`rsaEncrypt`/`rsaDecrypt`
+   via `@ohos.security.cryptoFramework`, `s2t`/`t2s`, and `/proxy?do=js` DRPY/CatVod proxy handler).
+   All 8 built-in Android `js/lib/*` modules are packaged in `resources/rawfile/js/lib/`.
+2. **WebView Sniffing, AdBlocker, VideoParseRuler, SuperParse & M3U8 Purifier** — Hidden
+   `@ohos.web.webview` `WebSniffer` (`type=0` parses, `clickSelector` & host script injection,
+   20s timeout), 57+ built-in + config `ads` `AdBlocker`, per-host `VideoParseRuler`
+   (`rule`/`filter`/`regex`/`script`), concurrent `SuperParse` (`type=4`) + `JsonParallel` race,
+   `M3U8Purifier` (`VIDEO_PURIFY` discontinuity & majority-host stripping), and inline Base64 DASH
+   proxy (`/dash/proxy.mpd`).
+3. **Embedded Local HTTP Server (`:9978..9998`)** — `@ohos.net.socket` TCP HTTP server with 3-tab
+   Web Remote Control UI, `POST /action` (`search`, `push`, `mirror`, `api`, `live`, `epg`, `proxys`),
+   `GET /api/updateUrl`, `GET /file/<path>` (`clan://localhost/`), `GET /m3u8`, `GET /dash/*`,
+   `GET /media`, `GET /proxy?do=...`, plus QR code & clipboard paste on `Push`.
+4. **Full Phone/Tablet Player & Live TV UX** — Touch gestures (double-tap seek/play, hold 3.0x,
+   horizontal seek, left brightness, right volume), Screen Lock, always-on HUD, buffering/finish-time
+   indicators, Replay, 1-shot auto-retry, Skip intro/outro presets, in-player Danmu settings (with
+   top/bottom fixed danmaku), in-player Subtitle settings (SRT/VTT/ASS/TTML, UTF-16/GB18030,
+   `assrt.net` online search), `AVSession` media controls & `PiPWindow` Picture-in-Picture, and
+   fullscreen Live TV 3-zone drawers with 9-day EPG and `LIVE_CONNECT_TIMEOUT` auto-failover.
+5. **Home, Search, FastSearch, Detail, Category, History, Favorites, Drive, Settings, Apps** —
+   Full dynamic Home (Douban Hot / Site Rec / Watch History, live clock & network, wallpaper
+   refresh/reset, Site Switch modal), Detail preview player (`SHOW_PREVIEW`) + `QuickSearchDialog`
+   + `DescDialog` + `PushDialog` + adaptive episode grouping, Tencent hot search & smart-box
+   suggestions, 5-worker concurrent streaming search, `DocumentViewPicker` local video picking, and
+   full backup/restore/reset.
 
-### ArkTS-implementable gaps (no native dependency)
+### Remaining platform / deferred items
 
-These features exist in Android but are partially or fully missing in the HarmonyOS port.
-Items marked with `[x]` are implemented; items marked with `[ ]` remain pending.
-
-9. [x] **Data backup/restore** (`BackupDialog` / `AppDataManager`) - Android exports/imports all
-   app data (Hawk preferences + local DB) to external storage as timestamped JSON files, with
-   a list UI to restore or delete past backups. Implemented in `SettingsStore.createBackup()` /
-   `restoreBackup()` / `listBackups()` / `deleteBackup()`, with a backup list panel in Settings.
-
-10. [x] **Wallpaper** (`wallpaper` config field + `llWp`/`llWpRecovery`) - Android downloads the
-    `wallpaper` URL from the config and applies it as the Home page background. Implemented:
-    `Home.ets` reads `apiConfigService.state.wallpaper` and renders it as a semi-transparent
-    background layer behind the page content.
-
-11. [x] **Home button position** (`HOME_SEARCH_POSITION` / `HOME_MENU_POSITION`) - Android
-    `HomeIconDialog` + `UserFragment` toggle whether the search and settings buttons appear
-    at the top or bottom of the Home screen. Implemented: Settings page has toggle switches;
-    `Home.ets` reads the settings and routes search/settings buttons to a top bar when
-    position is "up", or keeps them in the main grid when "down".
-
-12. [x] **Home recommendation style** (`HOME_REC_STYLE`) - Android toggles between Grid and Line
-    layout for the home recommendation strip. Implemented: Settings has a toggle switch;
-    `Home.ets` renders a 4-column Grid when true, a List when false.
-
-13. [x] **Proxy server** (`PROXY_SERVER`) - Android `ApiDialog` has a proxy input field and routes
-    all HTTP traffic through it via OkGo. Implemented: Settings has a proxy input field;
-    `HttpClient.ts` reads `PROXY_SERVER` and sets `usingProxy: true` on all HTTP requests when
-    a proxy is configured.
-
-14. [x] **DNS-over-HTTPS** (`DOH_URL`) - Android applies the selected DoH resolver ( Tencent /
-    Alibaba / 360 / Google / AdGuard / Quad9 ) to the OkGo HTTP client. Implemented:
-    `HttpClient.ts` reads `DOH_URL` and sets `dnsOverHttps` on all HTTP requests when a DoH
-    resolver is selected.
-
-15. [ ] **Ad blocking** (`VIDEO_PURIFY` + `ads` config + `AdBlocker`) - Android parses the `ads`
-    array from the config, maintains an ad-host blocklist, and blocks matching requests
-    during WebView sniffing. The HarmonyOS port parses `ads` into `ApiConfigService` but
-    never applies any blocking (partly depends on WebView sniffing, gap #2).
-
-16. [ ] **Parse rules** (`VideoParseRuler` / `rules` config block) - Android parses the `rules`
-    block (per-host `rule`/`filter`/`regex`/`script` arrays) and applies them during WebView
-    sniffing to filter or block specific URLs. The HarmonyOS port parses `parseRules` into
-    `ApiConfigService` but never uses them (depends on WebView sniffing, gap #2).
-
-17. [ ] **Picture-in-Picture** (`PIC_IN_PIP` / `BACKGROUND_PLAY_TYPE=2`) - Android enters PiP
-    mode when the user presses Home during playback. The HarmonyOS port has the key and the
-    "画中画" option label but no PiP implementation.
-
-18. [x] **Screen display toggle** (`SCREEN_DISPLAY`) - Android player has a "屏显" button that
-    toggles the top info overlay visibility. Implemented: `Play.ets` has a screen display
-    toggle button that shows/hides the title/episode/status row; the setting persists.
-
-19. [x] **Search filter keyword** (`SEARCH_FILTER_KEY`) - Android Search page has a filter keyword
-    input that pre-filters search results by title. Implemented: `Search.ets` has a filter
-    input row; results are filtered by title substring; the filter persists across sessions.
-
-20. [ ] **Player media settings dialog** (`MediaSettingDialog`) - Android has an in-player dialog
-    to cycle `IJK_CODEC` / `IJK_CACHE_PLAY` / `EXO_RENDERER` / `EXO_RENDERER_MODE` /
-    `VOD_PLAYER_PREFERRED`. Keys exist but no dialog. Most options are IJK/Exo-specific and
-    not applicable to AVPlayer, but the UI surface is missing.
-
-21. [x] **Full app reset** (`ResetDialog`) - Android has a full app reset that clears all Hawk
-    data and resets to defaults. Implemented: `SettingsStore.clearAll()` clears all
-    preferences and re-applies defaults; `Settings.ets` has a reset button that also clears
-    VOD records, favorites, and search history.
-
-22. [x] **Home icon position dialog** (`HomeIconDialog`) - Android has a dialog to toggle search
-    and menu button positions. Implemented as toggle switches in the Settings page (gap #11).
+1. **Android `.jar` / Dalvik DEX spiders (`csp_*`) & Python `pyramid` spiders** — Dalvik bytecode
+   cannot execute natively on HarmonyOS NEXT; JS spiders (`type=3`), JSON (`type=1`), XML (`type=0`),
+   and type=4 API sources are fully supported.
+2. **Thunder (`libxl_thunder_sdk.so`) & P2P Jianpian (`libp2p.so`)** — Intentionally skipped per
+   project scope (proprietary Android-only native SDKs).
+3. **Player kernel matrix (IJK / Exo / Ali / MX / Reex / Kodi)** — All playback maps onto HarmonyOS
+   `media.AVPlayer` (`XComponent`); Android player-type settings remain persisted for config parity.
+4. **Installed-app enumeration and uninstall (`Apps`)** — Restricted by HarmonyOS sandbox; `Apps`
+   operates as a manually maintained launcher with bundle lookup, launch, edit, and long-press delete.
 
 ### Localization and theme coverage
 

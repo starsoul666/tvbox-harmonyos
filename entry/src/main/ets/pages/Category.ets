@@ -1,4 +1,5 @@
 import router from '@ohos.router';
+import promptAction from '@ohos.promptAction';
 import { HawkConfig } from '../constants/HawkConfig';
 import { MovieSort, SortFilter, SortFilterValue, SourceBean, VodInfo } from '../models/TvBoxModels';
 import { apiConfigService } from '../services/ApiConfigService';
@@ -63,7 +64,7 @@ struct Category {
 
     try {
       const content = await sourceService.getHomeContent(source);
-      this.categories = content.classes;
+      this.categories = this.adjustCategories(content.classes, source);
       if (this.categories.length === 0) {
         this.statusText = this.labels().noClasses;
         return;
@@ -74,6 +75,24 @@ struct Category {
     } catch (error) {
       this.statusText = `${this.labels().loadFailedPrefix}${errorMessage(error as Error)}`;
     }
+  }
+
+  private adjustCategories(raw: MovieSort[], source: SourceBean): MovieSort[] {
+    if (!source.categories || source.categories.length === 0) {
+      return raw;
+    }
+    const ordered: MovieSort[] = [];
+    for (const name of source.categories) {
+      const found = raw.find((c: MovieSort) => c.sortName === name);
+      if (found !== undefined) {
+        ordered.push(found);
+      }
+    }
+    return ordered.length > 0 ? ordered : raw;
+  }
+
+  activeFilterCount(): number {
+    return Object.keys(this.filterSelect).length;
   }
 
   currentCategory(): MovieSort | undefined {
@@ -148,15 +167,26 @@ struct Category {
   }
 
   async loadNextPage(): Promise<void> {
-    if (this.loading || this.page >= this.pageCount) {
+    if (this.loading) {
+      return;
+    }
+    if (this.page >= this.pageCount) {
+      if (this.items.length > 0) {
+        promptAction.showToast({ message: '没有更多了' });
+      }
       return;
     }
     await this.loadPage(this.page + 1, false);
   }
 
   openVod(vod: VodInfo): void {
+    if (vod.id.startsWith('msearch:')) {
+      router.pushUrl({ url: 'pages/FastSearch', params: { keyword: vod.name } });
+      return;
+    }
     const sourceKey = vod.sourceKey === undefined ? (this.source === null ? '' : this.source.key) : vod.sourceKey;
     if (sourceKey.length === 0 || vod.id.length === 0) {
+      router.pushUrl({ url: 'pages/Search', params: { keyword: vod.name } });
       return;
     }
     router.pushUrl({
@@ -215,6 +245,12 @@ struct Category {
     .backgroundColor(this.theme().cardBg)
     .focusable(true)
     .onClick(() => this.openVod(vod))
+    .gesture(
+      LongPressGesture({ repeat: false })
+        .onAction(() => {
+          router.pushUrl({ url: 'pages/FastSearch', params: { keyword: vod.name } });
+        })
+    )
   }
 
   build() {
@@ -232,9 +268,13 @@ struct Category {
           .margin({ left: 24 })
           .layoutWeight(1)
         if (this.currentCategoryHasFilters()) {
-          Button(this.filterVisible ? this.labels().collapseFilters : this.labels().filters)
+          Button(this.activeFilterCount() > 0
+            ? `${this.filterVisible ? this.labels().collapseFilters : this.labels().filters} (${this.activeFilterCount()})`
+            : (this.filterVisible ? this.labels().collapseFilters : this.labels().filters))
             .height(36)
             .margin({ right: 10 })
+            .backgroundColor(this.activeFilterCount() > 0 ? this.theme().primary : this.theme().panelBg)
+            .fontColor(this.theme().text)
             .onClick(() => this.filterVisible = !this.filterVisible)
         }
         Text(this.statusText)

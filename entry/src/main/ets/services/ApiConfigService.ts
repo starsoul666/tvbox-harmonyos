@@ -15,6 +15,10 @@ import { md5Hex } from '../utils/HashUtil';
 import { decryptCbc, decryptEcb, hexToBytes, isJsonText, rightPadding } from '../utils/AesUtil';
 import { HttpClient } from './HttpClient';
 import { settingsStore } from './SettingsStore';
+import { adBlocker } from './AdBlocker';
+import { videoParseRuler } from './VideoParseRuler';
+import { localServerService } from './LocalServerService';
+import { jsSpiderService } from './JsSpiderService';
 
 export class ApiConfigService {
   private readonly httpClient: HttpClient = new HttpClient();
@@ -125,6 +129,11 @@ export class ApiConfigService {
     const liveInfo = this.parseLives(root);
     const ijkCodes = this.parseIjk(root);
 
+    const ads = safeStringList(root, 'ads');
+    const parseRules = this.parseRules(root);
+    adBlocker.syncFromConfig(ads);
+    videoParseRuler.syncFromConfig(parseRules);
+
     this.state = {
       sourceBeanList,
       homeSource,
@@ -136,8 +145,8 @@ export class ApiConfigService {
       livePlayerType: liveInfo.playerType,
       vipParseFlags: safeStringList(root, 'flags'),
       ijkCodes,
-      ads: safeStringList(root, 'ads'),
-      parseRules: this.parseRules(root),
+      ads,
+      parseRules,
       spider: safeString(root, 'spider'),
       wallpaper: safeString(root, 'wallpaper'),
       jarCache: safeString(root, 'jarCache', 'true'),
@@ -149,6 +158,25 @@ export class ApiConfigService {
   async setHomeSource(source: SourceBean): Promise<void> {
     this.state.homeSource = source;
     await settingsStore.put(HawkConfig.HOME_API, source.key);
+  }
+
+  resetState(): void {
+    jsSpiderService.destroyAll();
+    this.state = {
+      sourceBeanList: {},
+      parseBeanList: [],
+      liveChannelGroupList: [],
+      liveSourceUrl: '',
+      liveEpgUrl: '',
+      livePlayerType: -1,
+      vipParseFlags: [],
+      ijkCodes: [],
+      ads: [],
+      parseRules: [],
+      spider: '',
+      wallpaper: '',
+      jarCache: 'true'
+    };
   }
 
   async setDefaultParse(parse: ParseBean): Promise<void> {
@@ -168,12 +196,29 @@ export class ApiConfigService {
       if (!name || !url) {
         continue;
       }
+      const rawExt = obj['ext'];
+      let ext = '';
+      if (typeof rawExt === 'string') {
+        ext = rawExt;
+      } else if (rawExt !== undefined && rawExt !== null) {
+        ext = JSON.stringify(rawExt);
+      }
       result.push({
         name,
         url,
-        ext: obj['ext'] ? JSON.stringify(obj['ext']) : '',
+        ext,
         type: safeNumber(obj, 'type', 0),
-        isDefault: result.length === 0
+        isDefault: false
+      });
+    }
+    // Android `ApiConfig.addSuperParse()`: auto-prepends "超级解析" (type 4) when parses exist.
+    if (result.length > 0) {
+      result.unshift({
+        name: '超级解析',
+        url: 'SuperParse',
+        ext: '',
+        type: 4,
+        isDefault: true
       });
     }
     return result;
@@ -565,7 +610,7 @@ export class ApiConfigService {
 
   private clanToAddress(lanLink: string): string {
     if (lanLink.startsWith('clan://localhost/')) {
-      throw new Error('暂不支持 clan://localhost，本地代理能力尚未迁移');
+      return `${localServerService.getLocalBaseUrl()}/file/${lanLink.substring(17)}`;
     }
     const link = lanLink.substring(7);
     const end = link.indexOf('/');
@@ -639,7 +684,7 @@ export class ApiConfigService {
 
   private decodeBase64Text(content: string): string {
     const helper = new util.Base64Helper();
-    let normalized = content.trim().split('-').join('+').split('_').join('/');
+    let normalized = content.replace(/[\r\n\s]+/g, '').split('-').join('+').split('_').join('/');
     while (normalized.length % 4 !== 0) {
       normalized = `${normalized}=`;
     }

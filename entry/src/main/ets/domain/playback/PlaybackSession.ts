@@ -22,10 +22,15 @@ export class PlaybackSession {
 
   /** Last reported playback position; read by DanmuOverlay/SubtitleOverlay timers. */
   currentPositionMs: number = 0;
+  isPlaying: boolean = false;
+  videoWidth: number = 0;
+  videoHeight: number = 0;
 
   onStateChange: (state: string) => void = () => {};
   onTimeUpdate: (positionMs: number) => void = () => {};
   onDurationUpdate: (durationMs: number) => void = () => {};
+  onVideoSizeChange: (width: number, height: number) => void = () => {};
+  onBufferingUpdate: (infoType: media.BufferingInfoType, value: number) => void = () => {};
   onError: (message: string) => void = () => {};
   onEndOfStream: () => void = () => {};
   onTracksReady: (audio: MediaTrack[], subtitle: MediaTrack[]) => void = () => {};
@@ -79,6 +84,7 @@ export class PlaybackSession {
 
   private bindEvents(player: media.AVPlayer): void {
     player.on('stateChange', (state: string) => {
+      this.isPlaying = state === 'playing';
       this.onStateChange(state);
       if (state === 'initialized') {
         player.surfaceId = this.surfaceId;
@@ -100,6 +106,14 @@ export class PlaybackSession {
         }
         player.play().catch((error: Error) => this.onError(errorMessage(error)));
       }
+    });
+    player.on('videoSizeChange', (width: number, height: number) => {
+      this.videoWidth = width;
+      this.videoHeight = height;
+      this.onVideoSizeChange(width, height);
+    });
+    player.on('bufferingUpdate', (infoType: media.BufferingInfoType, value: number) => {
+      this.onBufferingUpdate(infoType, value);
     });
     player.on('timeUpdate', (time: number) => {
       this.currentPositionMs = time;
@@ -221,6 +235,11 @@ export class PlaybackSession {
       return media.VideoScaleType.VIDEO_SCALE_TYPE_SCALED_ASPECT;
     }
     return media.VideoScaleType.VIDEO_SCALE_TYPE_FIT;
+  }
+
+  setVolume(volume: number): void {
+    const clamped = volume < 0 ? 0 : (volume > 1 ? 1 : volume);
+    this.player?.setVolume(clamped);
   }
 
   setScale(androidScale: number): void {

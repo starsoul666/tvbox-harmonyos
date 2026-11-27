@@ -3,6 +3,7 @@ import { asArray, asRecord, JsonNode, parseJson, safeNumber, safeString } from '
 import { base64Encode } from '../utils/Base64Util';
 import { apiConfigService } from './ApiConfigService';
 import { HttpClient } from './HttpClient';
+import { jsSpiderService } from './JsSpiderService';
 import { errorMessage } from '../utils/ErrorUtil';
 
 class SeriesData {
@@ -20,6 +21,21 @@ export class SourceService {
   private readonly fixedExtCache: Record<string, string> = {};
 
   async getHomeContent(source: SourceBean): Promise<SourceHomeContent> {
+    if (jsSpiderService.isJsSource(source)) {
+      const homeRaw = await jsSpiderService.homeContent(source, true);
+      const root = homeRaw.trim().length > 0 ? asRecord(parseJson(homeRaw)) : {};
+      const content = this.parseJsonHomeContent(root, source.key);
+      if (content.list.length === 0) {
+        try {
+          const vodRaw = await jsSpiderService.homeVideoContent(source);
+          if (vodRaw.trim().length > 0) {
+            content.list = this.parseVodList(asRecord(parseJson(vodRaw)), source.key);
+          }
+        } catch (_error) {
+        }
+      }
+      return content;
+    }
     if (source.type === 0) {
       const xml = await this.httpClient.getText(source.api);
       return this.parseXmlHomeContent(xml, source.key);
@@ -93,6 +109,12 @@ export class SourceService {
   /** Android `SourceViewModel.getList()`, including per-type filter encoding. */
   async getCategoryList(source: SourceBean, typeId: string, page: number,
     filterSelect: Record<string, string> = {}): Promise<SearchResult> {
+    if (jsSpiderService.isJsSource(source)) {
+      const hasFilters = Object.keys(filterSelect).length > 0;
+      const raw = await jsSpiderService.categoryContent(source, typeId, `${page}`, hasFilters, filterSelect);
+      const root = raw.trim().length > 0 ? asRecord(parseJson(raw)) : {};
+      return this.parseSearchResult(root, source.key);
+    }
     this.assertSupportedApiSource(source);
     const hasFilters = Object.keys(filterSelect).length > 0;
     if (source.type === 4) {
@@ -138,6 +160,12 @@ export class SourceService {
         detailVodId = pushTarget;
       }
     }
+    if (jsSpiderService.isJsSource(detailSource)) {
+      const raw = await jsSpiderService.detailContent(detailSource, detailVodId);
+      const root = raw.trim().length > 0 ? asRecord(parseJson(raw)) : {};
+      const list = this.parseVodList(root, detailSource.key);
+      return list.length > 0 ? list[0] : undefined;
+    }
     this.assertSupportedApiSource(detailSource);
     const params: Record<string, string> = {
       ac: detailSource.type === 0 ? 'videolist' : 'detail',
@@ -165,6 +193,11 @@ export class SourceService {
   }
 
   private async searchInternal(source: SourceBean, keyword: string, quick: boolean): Promise<SearchResult> {
+    if (jsSpiderService.isJsSource(source)) {
+      const raw = await jsSpiderService.searchContent(source, keyword, quick);
+      const root = raw.trim().length > 0 ? asRecord(parseJson(raw)) : {};
+      return this.parseSearchResult(root, source.key);
+    }
     this.assertSupportedApiSource(source);
     const params: Record<string, string> = { wd: keyword };
     if (source.type === 1) {
@@ -183,30 +216,160 @@ export class SourceService {
   }
 
   async searchAll(keyword: string, quick: boolean = false, onlyKeys?: string[]): Promise<SourceSearchResult[]> {
+    const collected: SourceSearchResult[] = [];
+    await this.searchStream(keyword, quick, onlyKeys, (item: SourceSearchResult) => {
+      collected.push(item);
+    }, () => false);
+    return collected;
+  }
+
+  /**
+   * Android-style concurrent streaming search (max 5 workers, home source prioritized first).
+   * Streams each site's result immediately to `onResult` and honors `shouldCancel()`.
+   */
+  async searchStream(
+    keyword: string,
+    quick: boolean,
+    onlyKeys: string[] | undefined,
+    onResult: (item: SourceSearchResult) => void,
+    shouldCancel: () => boolean
+  ): Promise<void> {
     let sources = this.visibleSearchableSources(quick);
     if (sources.length === 0) {
-      await apiConfigService.loadConfigFromSettings(true);
+      try {
+        await apiConfigService.loadConfigFromSettings(true);
+      } catch (_error) {
+      }
       sources = this.visibleSearchableSources(quick);
     }
     if (onlyKeys !== undefined && onlyKeys.length > 0) {
       sources = sources.filter((source: SourceBean) => onlyKeys.includes(source.key));
     }
-
-    const tasks = sources.map(async (source: SourceBean): Promise<SourceSearchResult> => {
-      try {
-        return {
-          source,
-          result: quick ? await this.quickSearch(source, keyword) : await this.search(source, keyword)
-        };
-      } catch (error) {
-        return {
-          source,
-          result: this.emptyResult(),
-          error: errorMessage(error)
-        };
+    // Prioritize home source first like Android SearchActivity / FastSearchActivity.
+    const homeKey = apiConfigService.state.homeSource?.key || '';
+    if (homeKey.length > 0) {
+      const homeIdx = sources.findIndex((s: SourceBean) => s.key === homeKey);
+      if (homeIdx > 0) {
+        const home = sources[homeIdx];
+        sources = [home].concat(sources.filter((_: SourceBean, i: number) => i !== homeIdx));
       }
-    });
-    return Promise.all(tasks);
+    }
+    if (sources.length === 0) {
+      return;
+    }
+
+    let cursor = 0;
+    const workerCount = sources.length < 5 ? sources.length : 5;
+    const workers: Promise<void>[] = [];
+    for (let w = 0; w < workerCount; w++) {
+      workers.push((async (): Promise<void> => {
+        while (cursor < sources.length && !shouldCancel()) {
+          const idx = cursor++;
+          const source = sources[idx];
+          try {
+            const result = quick
+              ? await this.quickSearch(source, keyword)
+              : await this.search(source, keyword);
+            if (!shouldCancel()) {
+              onResult({ source, result });
+            }
+          } catch (error) {
+            if (!shouldCancel()) {
+              onResult({
+                source,
+                result: this.emptyResult(),
+                error: errorMessage(error as Error)
+              });
+            }
+          }
+        }
+      })());
+    }
+    await Promise.all(workers);
+  }
+
+  /** Android `SearchActivity`: Tencent hot search top 10. */
+  async fetchHotSearch(): Promise<string[]> {
+    try {
+      const url = `https://node.video.qq.com/x/api/hot_search?channdlId=0&_=${Date.now()}`;
+      const text = await this.httpClient.getText(url);
+      const root = asRecord(parseJson(text));
+      const data = asRecord(root['data']);
+      const mapResult = asRecord(data['mapResult']);
+      const zero = asRecord(mapResult['0']);
+      const list = asArray(zero['listInfo']);
+      const result: string[] = [];
+      for (const item of list) {
+        const obj = asRecord(item);
+        const title = safeString(obj, 'title').trim();
+        if (title.length > 0 && !result.includes(title)) {
+          result.push(title);
+          if (result.length >= 10) {
+            break;
+          }
+        }
+      }
+      return result;
+    } catch (_error) {
+      return [];
+    }
+  }
+
+  /** Android `SearchActivity`: Tencent smart-box pinyin/keyword suggestions. */
+  async fetchSmartSuggestions(key: string): Promise<string[]> {
+    const trimmed = key.trim();
+    if (trimmed.length === 0) {
+      return [];
+    }
+    try {
+      const url = `https://tv.aiseet.atianqi.com/i-tvbin/qtv_video/search/get_search_smart_box?format=json&page_num=0&page_size=20&key=${encodeURIComponent(trimmed)}`;
+      const text = await this.httpClient.getText(url);
+      const root = asRecord(parseJson(text));
+      const data = asRecord(root['data']);
+      const searchData = asRecord(data['search_data']);
+      const items = asArray(searchData['vec_items']);
+      const result: string[] = [];
+      for (const item of items) {
+        const obj = asRecord(item);
+        const word = safeString(obj, 'word').trim();
+        if (word.length > 0 && !result.includes(word)) {
+          result.push(word);
+        }
+      }
+      return result;
+    } catch (_error) {
+      return [];
+    }
+  }
+
+  /** Splits a VOD title into clickable search tokens for FastSearch / Detail change-source. */
+  splitTitleWords(title: string): string[] {
+    const trimmed = title.trim();
+    if (trimmed.length === 0) {
+      return [];
+    }
+    const tokens: string[] = [trimmed];
+    const cleaned = trimmed
+      .replace(/[\[\]【】()（）《》「」<>:：·\-_—–,，.。!！?？/\\|]+/g, ' ')
+      .replace(/第[0-9一二三四五六七八九十百]+[季部集期]/g, ' ')
+      .replace(/(HD|BD|4K|1080P|720P|国语|粤语|中字|未删减|完整版|蓝光|抢先版)/gi, ' ')
+      .trim();
+    if (cleaned.length > 0 && cleaned !== trimmed) {
+      tokens.push(cleaned);
+    }
+    for (const part of cleaned.split(/\s+/)) {
+      const p = part.trim();
+      if (p.length >= 2 && !tokens.includes(p)) {
+        tokens.push(p);
+      }
+    }
+    if (cleaned.length >= 4 && tokens.length <= 2) {
+      const firstHalf = cleaned.substring(0, Math.min(4, cleaned.length));
+      if (!tokens.includes(firstHalf)) {
+        tokens.push(firstHalf);
+      }
+    }
+    return tokens.slice(0, 8);
   }
 
   parseSearchResult(root: Record<string, JsonNode>, sourceKey: string): SearchResult {
@@ -267,13 +430,16 @@ export class SourceService {
         source.hide === 0 &&
           source.searchable !== 0 &&
           (!quick || source.quickSearch !== 0) &&
-          (source.type === 0 || source.type === 1 || source.type === 4) &&
+          (source.type === 0 || source.type === 1 || source.type === 4 || jsSpiderService.isJsSource(source)) &&
           source.api.length > 0);
   }
 
   private assertSupportedApiSource(source: SourceBean): void {
-    if (source.type !== 0 && source.type !== 1 && source.type !== 4) {
-      throw new Error(`暂只支持 XML/JSON/type=4 API 源，当前源类型：${source.type}`);
+    if (source.type === 3 && !jsSpiderService.isJsSource(source)) {
+      throw new Error(`Android DEX/JAR 爬虫 (${source.api}) 无法在鸿蒙运行，请使用 JS 爬虫或 API 源`);
+    }
+    if (source.type !== 0 && source.type !== 1 && source.type !== 4 && !jsSpiderService.isJsSource(source)) {
+      throw new Error(`暂只支持 XML/JSON/JS爬虫/type=4 API 源，当前源类型：${source.type}`);
     }
     if (source.api.length === 0) {
       throw new Error('源 API 为空');

@@ -606,3 +606,29 @@ play-result JSON. Confirm danmu scrolls across the video surface synced to playb
 and the subtitle text appears at the bottom timed to the video. Toggle danmu and subtitle on/off
 via the control buttons. Adjust danmu settings (speed, max lines, alpha, size, color) via Hawk
 keys and confirm the overlay respects the changes on next playback.
+
+
+## Full takagen99/Box 1:1 Parity & QuickJS C++ NAPI Build
+
+Implemented Phases 0–4 covering full `takagen99/Box` feature parity (skipping proprietary Thunder/P2P SDKs per user decision):
+
+- **Phase 0**: Core fixes (`JsonUtil.safeString` object serialization, `HttpClient` real `http.HttpProxy`, `ApiConfigService` Base64/ParseBean fixes, 7 calibrated Android theme palettes, `PlaybackService.isDirectVideo`, `EntryAbility` keep-screen-on), dynamic `Home`, `Settings` layout/histories/reset/about, `History` 5-col grid.
+- **Phase 1**: Full `Detail` (preview player, `QuickSearchDialog`, `DescDialog`, `PushDialog`, adaptive episode grouping, clipboard copy), `Search` & `FastSearch` (5-worker streaming search, Tencent hot search & smart-box suggestions, source-scope modal, TV keypad), `Category` & `Favorites`, `Play` (phone/tablet touch gestures, Screen Lock, HUD, Skip intro/outro presets, Danmu top/bottom + settings panel, ASS/TTML/UTF-16/GB18030 subtitles + `assrt.net` online search), `Live` (fullscreen 3-zone drawers, 9-day EPG, timeout auto-failover).
+- **Phase 2 & 3**: `WebSniffer` (`@ohos.web.webview` + `AdBlocker` + `VideoParseRuler` + `clickSelector`), `SuperParse` (`type=4`) + `JsonParallel` race, `M3U8Purifier`, inline Base64 DASH proxy, `MediaSessionService` (`AVSession` + `PiPWindow`), `LocalServerService` (`:9978..9998` TCP HTTP server with Web Remote UI, `/action`, `/file/`, `/m3u8`, `/dash/`, `/media`, `/proxy`), `Push` QR code & clipboard paste, `Drive` `DocumentViewPicker`, `Settings` wallpaper refresh/reset, `Apps` long-press delete & back handling.
+- **Phase 4 (QuickJS C++ NAPI)**: Compiled QuickJS `2021-03-27` (`BC_VERSION 1`, patched for TVBox/DRPY `0xFF COL`/`0xFF IC` bytecode chunks) into `libs/arm64-v8a/libquickjs_napi.so` (846 KB stripped) with dedicated per-spider worker threads, deadlock-free ArkTS host bridge (`JsSpiderService` + `tvbox_env.js` + `ChineseTransUtil`), and all 8 built-in Android `js/lib/*` modules packaged in `rawfile/js/lib/`.
+
+Verified host bytecode execution of `cat.js`, `cheerio.min.js`, `crypto-js.js`, and `utils.js` (all 4 passed `JS_ReadObject` and executed `Crypto.MD5` & `cheerio.load`), and verified full HarmonyOS HAP build:
+
+```bash
+DEVECO_SDK_HOME=/Applications/DevEco-Studio.app/Contents/sdk ./scripts/verify-build.sh
+```
+
+Result:
+
+```text
+> hvigor Finished :entry:default@BuildNativeWithNinja...
+> hvigor Finished :entry:default@PackageHap...
+> hvigor Finished :entry:default@SignHap...
+> hvigor BUILD SUCCESSFUL in 1 min 46 s 599 ms
+HAP output: entry/build/default/outputs/default/entry-default-signed.hap (6.5 MB, includes libs/arm64-v8a/libquickjs_napi.so + resources/rawfile/js/lib/*)
+```

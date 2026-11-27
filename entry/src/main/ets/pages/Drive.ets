@@ -1,5 +1,6 @@
 import router from '@ohos.router';
 import promptAction from '@ohos.promptAction';
+import picker from '@ohos.file.picker';
 import { HawkConfig } from '../constants/HawkConfig';
 import { DriveFileItem, DriveType, StorageDrive, VodInfo } from '../models/TvBoxModels';
 import { PlayerConfig } from '../domain/playback/PlayerConfig';
@@ -274,6 +275,53 @@ struct Drive {
     });
   }
 
+  async pickLocalVideo(): Promise<void> {
+    try {
+      const docPicker = new picker.DocumentViewPicker();
+      const opts = new picker.DocumentSelectOptions();
+      opts.maxSelectNumber = 1;
+      const uris: string[] = await docPicker.select(opts);
+      if (uris.length === 0 || uris[0].length === 0) {
+        return;
+      }
+      const fileUrl = uris[0];
+      const nameParts = decodeURIComponent(fileUrl).split('/');
+      const name = nameParts.length > 0 && nameParts[nameParts.length - 1].length > 0
+        ? nameParts[nameParts.length - 1]
+        : '本地视频';
+      const vod: VodInfo = {
+        id: fileUrl,
+        name,
+        seriesFlags: [{ name: 'local' }],
+        seriesMap: { local: [{ name, url: fileUrl }] },
+        playFlag: 'local',
+        playIndex: 0,
+        playGroup: 0,
+        playGroupCount: 1,
+        playNote: name,
+        rawUrl: fileUrl,
+        last: fileUrl,
+        sourceKey: '_drive'
+      };
+      vodDataStore.insertVodRecord('_drive', vod);
+      router.pushUrl({
+        url: 'pages/Play',
+        params: {
+          sourceKey: '_drive',
+          vodId: fileUrl,
+          playFlag: 'local',
+          playIndex: '0',
+          playUrl: fileUrl,
+          rawUrl: fileUrl,
+          episodeName: name,
+          episodesJson: JSON.stringify(vod.seriesMap['local'])
+        }
+      });
+    } catch (error) {
+      this.statusText = `${this.labels().loadFailedPrefix}${errorMessage(error)}`;
+    }
+  }
+
   async goUp(): Promise<void> {
     if (this.selectedDrive === null) {
       return;
@@ -373,6 +421,12 @@ struct Drive {
           .fontColor(this.theme().text)
           .margin({ left: 24 })
           .layoutWeight(1)
+        Button('选择本地视频')
+          .height(40)
+          .margin({ right: 10 })
+          .backgroundColor(this.theme().primary)
+          .fontColor('#ffffff')
+          .onClick(() => this.pickLocalVideo())
         Button(`${this.labels().sortPrefix}${this.sortName()}`)
           .height(40)
           .onClick(() => this.changeSortType())

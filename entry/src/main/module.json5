@@ -44,6 +44,9 @@
         "name": "ohos.permission.GET_NETWORK_INFO"
       },
       {
+        "name": "ohos.permission.GET_WIFI_INFO"
+      },
+      {
         "name": "ohos.permission.READ_MEDIA",
         "reason": "$string:reason_read_media",
         "usedScene": {

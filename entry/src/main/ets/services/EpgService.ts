@@ -18,13 +18,51 @@ export interface EpgLoadResult {
   programs: EpgProgram[];
 }
 
+export interface EpgDateOption {
+  offset: number;
+  label: string;
+  dateText: string;
+}
+
 export class EpgService {
   readonly defaultEpgUrl: string = 'https://epg.112114.xyz/';
   private readonly httpClient: HttpClient = new HttpClient();
+  /** Android `LivePlayActivity.hsEpg` in-memory EPG cache. */
+  private readonly epgCache: Map<string, EpgLoadResult> = new Map();
+
+  /** Android 9-day EPG date list: -6..+2 (weekdays, 昨天, 今天, 明天, 后天). */
+  getDateOptions(isEnglish: boolean = false): EpgDateOption[] {
+    const result: EpgDateOption[] = [];
+    const weekZh: string[] = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+    const weekEn: string[] = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    for (let offset = -6; offset <= 2; offset++) {
+      const date = this.offsetDate(offset);
+      const dateText = this.formatDate(date);
+      let label: string;
+      if (offset === -1) {
+        label = isEnglish ? 'Yesterday' : '昨天';
+      } else if (offset === 0) {
+        label = isEnglish ? 'Today' : '今天';
+      } else if (offset === 1) {
+        label = isEnglish ? 'Tomorrow' : '明天';
+      } else if (offset === 2) {
+        label = isEnglish ? 'Day+2' : '后天';
+      } else {
+        label = isEnglish ? weekEn[date.getDay()] : weekZh[date.getDay()];
+      }
+      result.push({ offset, label, dateText });
+    }
+    return result;
+  }
 
   async loadPrograms(epgAddress: string, channelName: string, dateOffset: number = 0): Promise<EpgLoadResult> {
     const dateText = this.formatDate(this.offsetDate(dateOffset));
     const requestUrl = this.buildEpgUrl(epgAddress, channelName, dateText);
+    const cacheKey = `${requestUrl}`;
+    const cached = this.epgCache.get(cacheKey);
+    if (cached !== undefined) {
+      return this.refreshCurrentFlags(cached, dateOffset);
+    }
     const text = await this.httpClient.getText(requestUrl);
     const root = asRecord(JSON.parse(text) as unknown);
     const rows = asArray(root['epg_data']);
@@ -51,7 +89,30 @@ export class EpgService {
         playSeekEnd: this.playSeekTime(dateText, end)
       });
     }
-    return { dateText, requestUrl, programs };
+    const result: EpgLoadResult = { dateText, requestUrl, programs };
+    if (programs.length > 0) {
+      this.epgCache.set(cacheKey, result);
+    }
+    return result;
+  }
+
+  private refreshCurrentFlags(cached: EpgLoadResult, dateOffset: number): EpgLoadResult {
+    const currentMinutes = dateOffset === 0 ? this.currentMinutes() : -1;
+    const nowTime = Date.now();
+    const updated: EpgProgram[] = cached.programs.map((p: EpgProgram): EpgProgram => {
+      const startTime = this.programTimeMillis(cached.dateText, p.start, 0);
+      return {
+        title: p.title,
+        start: p.start,
+        end: p.end,
+        index: p.index,
+        isCurrent: currentMinutes >= 0 && this.isCurrentProgram(p.start, p.end, currentMinutes),
+        isFuture: startTime > 0 && nowTime < startTime,
+        playSeekStart: p.playSeekStart,
+        playSeekEnd: p.playSeekEnd
+      };
+    });
+    return { dateText: cached.dateText, requestUrl: cached.requestUrl, programs: updated };
   }
 
   buildEpgUrl(epgAddress: string, channelName: string, dateText: string): string {

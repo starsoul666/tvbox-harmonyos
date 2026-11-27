@@ -7,8 +7,9 @@ import { HttpClient, HttpHeaders } from './HttpClient';
 export class DriveService {
   private readonly httpClient: HttpClient = new HttpClient();
   private readonly videoTypes: string[] = [
-    'mp4', 'mkv', 'm3u8', 'flv', 'avi', 'mov', 'wmv', 'rmvb', 'ts', 'webm',
-    'mpeg', 'mpg', '3gp', 'm4v', 'f4v', 'asf', 'dat', 'vob', 'ogv', 'divx'
+    'mp4', 'mkv', 'm3u8', 'flv', 'avi', 'mov', 'wmv', 'rmvb', 'rm', 'ts', 'm2ts', 'mts', 'webm',
+    'mpeg', 'mpg', 'mpe', '3gp', '3g2', 'm4v', 'f4v', 'asf', 'dat', 'vob', 'ogv', 'ogg', 'divx',
+    'iso', 'mp3', 'flac', 'aac', 'wav', 'm4a', 'wma', 'opus', 'ape', 'alac', 'mka', 'mpd'
   ];
 
   parseAlistConfig(drive: StorageDrive): AlistDriveConfig {

@@ -27,6 +27,7 @@ export const HawkConfig = {
   PLAY_RENDER: 'play_render',
   PLAY_SCALE: 'play_scale',
   PLAY_TIME_STEP: 'play_time_step',
+  PIC_IN: 'pic_in',
   PIC_IN_PIC: 'pic_in_pic',
   VIDEO_PURIFY: 'video_purify',
   IJK_CACHE_PLAY: 'ijk_cache_play',

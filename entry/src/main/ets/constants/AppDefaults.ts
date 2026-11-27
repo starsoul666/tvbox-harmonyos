@@ -59,13 +59,30 @@ export const HomeNumValues: number[] = [20, 40, 60, 80, 100];
 export const ScaleOptions: string[] = ['默认', '16:9', '4:3', '填充', '原始', '裁剪'];
 export const BackgroundPlayOptions: string[] = ['关闭', '开启', '画中画'];
 export const PlayerOptions: string[] = ['系统', 'IJK', 'Exo', '阿里', 'MX', 'Reex', 'Kodi'];
-export const RenderOptions: string[] = ['SurfaceView', 'TextureView'];
+/** Android `PlayerHelper` persists 0..3 for built-in players and 10..12 for external players. */
+export const PlayerOptionValues: number[] = [0, 1, 2, 3, 10, 11, 12];
+/** Android `PlayerHelper`: 0 = TextureView, 1 = SurfaceView. */
+export const RenderOptions: string[] = ['TextureView', 'SurfaceView'];
 export const IjkCodecOptions: string[] = ['软解码', '硬解码'];
 export const LocaleOptions: string[] = ['中文', '英文'];
 export const ThemeOptions: string[] = ['奈飞', '哆啦', '百事', '鸣人', '小黄', '八神', '樱花'];
 export const SearchViewOptions: string[] = ['文字列表', '缩略图'];
 export const DnsOptions: string[] = ['关闭', '腾讯', '阿里', '360', 'Google', 'AdGuard', 'Quad9'];
-export const LiveTimeoutOptions: string[] = ['5秒', '10秒', '15秒', '20秒'];
+/** Android `LivePlayActivity`: 0=Off, 1..6 = 5s..30s. */
+export const LiveTimeoutOptions: string[] = ['关闭', '5秒', '10秒', '15秒', '20秒', '25秒', '30秒'];
+export const LiveTimeoutSeconds: number[] = [0, 5, 10, 15, 20, 25, 30];
+
+export function playerIndexByValue(value: number): number {
+  const idx = PlayerOptionValues.indexOf(value);
+  return idx >= 0 ? idx : 1;
+}
+
+export function playerValueByIndex(index: number): number {
+  if (index >= 0 && index < PlayerOptionValues.length) {
+    return PlayerOptionValues[index];
+  }
+  return 1;
+}
 
 /** Android `OkGoHelper.getDohUrl(int)`. */
 export const DnsUrls: string[] = [

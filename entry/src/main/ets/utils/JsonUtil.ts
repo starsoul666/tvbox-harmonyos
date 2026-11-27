@@ -20,6 +20,16 @@ export function safeString(record: Record<string, JsonNode>, key: string, fallba
   if (value === undefined || value === null) {
     return fallback;
   }
+  if (typeof value === 'string') {
+    return value;
+  }
+  if (typeof value === 'object') {
+    try {
+      return JSON.stringify(value);
+    } catch (_error) {
+      return fallback;
+    }
+  }
   return String(value);
 }
 

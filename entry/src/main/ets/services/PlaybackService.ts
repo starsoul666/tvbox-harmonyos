@@ -1,7 +1,13 @@
+import util from '@ohos.util';
+import { HawkConfig } from '../constants/HawkConfig';
 import { ParseBean, SourceBean } from '../models/TvBoxModels';
-import { asRecord, safeString } from '../utils/JsonUtil';
+import { asArray, asRecord, safeString } from '../utils/JsonUtil';
 import { apiConfigService } from './ApiConfigService';
 import { HttpClient, HttpHeaders } from './HttpClient';
+import { jsSpiderService } from './JsSpiderService';
+import { localServerService } from './LocalServerService';
+import { m3u8Purifier } from './M3U8Purifier';
+import { settingsStore } from './SettingsStore';
 
 export interface PlaybackResolveResult {
   url: string;
@@ -9,6 +15,9 @@ export interface PlaybackResolveResult {
   status: string;
   warning?: string;
   headers?: HttpHeaders;
+  /** When set, Play.ets loads this URL inside `WebSniffer` to capture the real video URL. */
+  sniffUrl?: string;
+  sniffHeaders?: HttpHeaders;
   /** Bilibili XML danmu URL or raw XML, from the source's `danmaku` field. */
   danmu?: string;
   /** Subtitle URL or raw SRT/VTT, from the source's `subt` or `subs` field. */
@@ -30,25 +39,32 @@ export class PlaybackService {
     if (source.type === 4) {
       return this.resolveType4Source(source, playFlag, rawUrl, selectedParseName);
     }
+    if (jsSpiderService.isJsSource(source)) {
+      return this.resolveJsSpiderSource(source, playFlag, rawUrl, selectedParseName);
+    }
     return {
       url: rawUrl,
       parseName: 'spider',
-      status: 'Spider playerContent 尚未迁移，暂用原始地址',
-      warning: 'Spider 播放解析待迁移'
+      status: 'Android DEX/JAR 爬虫无法在鸿蒙执行，暂用原始地址',
+      warning: 'DEX/JAR 爬虫不支持'
     };
   }
 
-  async resolveWithParse(parse: ParseBean, rawUrl: string): Promise<PlaybackResolveResult> {
+  async resolveWithParse(parse: ParseBean, rawUrl: string, playFlag: string = ''): Promise<PlaybackResolveResult> {
     if (parse.type === 1) {
-      return this.resolveJsonParse(parse, rawUrl);
+      return this.postProcessPlayback(await this.resolveJsonParse(parse, rawUrl));
     }
     if (parse.type === 0) {
       return {
-        url: `${parse.url}${rawUrl}`,
+        url: '',
+        sniffUrl: `${parse.url}${rawUrl}`,
+        sniffHeaders: this.parseExtHeaders(parse.ext),
         parseName: parse.name,
-        status: `嗅探解析 ${parse.name} 尚未迁移，暂交给 Video 尝试`,
-        warning: 'WebView 嗅探解析待迁移'
+        status: `WebView 嗅探中：${parse.name}`
       };
+    }
+    if (parse.type === 4) {
+      return this.resolveSuperParse(rawUrl, playFlag);
     }
     return {
       url: rawUrl,
@@ -58,39 +74,156 @@ export class PlaybackService {
     };
   }
 
+  /**
+   * Mirrors Android `SuperParse` + `JsonParallel`:
+   * 1. Filters parses by `ext.flag` (if present).
+   * 2. Concurrently races all matching Type-1 JSON parses; first valid video wins.
+   * 3. Falls back to the first matching Type-0 WebView sniffer parse.
+   */
+  private async resolveSuperParse(rawUrl: string, playFlag: string): Promise<PlaybackResolveResult> {
+    const allParses = apiConfigService.state.parseBeanList.filter((p: ParseBean) => p.type === 0 || p.type === 1);
+    const matched = allParses.filter((p: ParseBean) => this.parseMatchesFlag(p, playFlag));
+    const candidates = matched.length > 0 ? matched : allParses;
+    const jsonParses = candidates.filter((p: ParseBean) => p.type === 1);
+    const webParses = candidates.filter((p: ParseBean) => p.type === 0);
+
+    if (jsonParses.length > 0) {
+      const winner = await this.raceJsonParses(jsonParses, rawUrl);
+      if (winner !== undefined) {
+        return this.postProcessPlayback(winner);
+      }
+    }
+    if (webParses.length > 0) {
+      const firstWeb = webParses[0];
+      return {
+        url: '',
+        sniffUrl: `${firstWeb.url}${rawUrl}`,
+        sniffHeaders: this.parseExtHeaders(firstWeb.ext),
+        parseName: `超级解析(${firstWeb.name})`,
+        status: `超级解析嗅探中：${firstWeb.name}`
+      };
+    }
+    return {
+      url: '',
+      sniffUrl: rawUrl,
+      sniffHeaders: {},
+      parseName: '超级解析',
+      status: '超级解析网页嗅探中'
+    };
+  }
+
+  private parseMatchesFlag(parse: ParseBean, playFlag: string): boolean {
+    if (playFlag.length === 0 || parse.ext.length === 0) {
+      return true;
+    }
+    try {
+      const extObj = asRecord(JSON.parse(parse.ext));
+      const flags = asArray(extObj['flag']).map((item) => String(item).toLowerCase());
+      if (flags.length === 0) {
+        return true;
+      }
+      const target = playFlag.toLowerCase();
+      return flags.some((f: string) => target.includes(f) || f.includes(target));
+    } catch (_error) {
+      return true;
+    }
+  }
+
+  private async raceJsonParses(parses: ParseBean[], rawUrl: string): Promise<PlaybackResolveResult | undefined> {
+    const limited = parses.slice(0, 6);
+    return new Promise<PlaybackResolveResult | undefined>((resolve) => {
+      let settled = false;
+      let remaining = limited.length;
+      for (const parse of limited) {
+        this.resolveJsonParse(parse, rawUrl).then((res: PlaybackResolveResult) => {
+          if (!settled && res.url.length > 0) {
+            settled = true;
+            resolve(res);
+          }
+        }).catch(() => {
+        }).finally(() => {
+          remaining--;
+          if (!settled && remaining <= 0) {
+            resolve(undefined);
+          }
+        });
+      }
+    });
+  }
+
+  /**
+   * Handles Base64 inline DASH manifests (`data:application/dash+xml;base64,...`)
+   * and M3U8 ad-segment purification (`VIDEO_PURIFY`) via `localServerService`.
+   */
+  async postProcessPlayback(result: PlaybackResolveResult): Promise<PlaybackResolveResult> {
+    if (result.url.length === 0 || !localServerService.isRunning()) {
+      return result;
+    }
+    // Inline Base64 DASH manifest
+    if (result.url.startsWith('data:application/dash+xml;base64,')) {
+      try {
+        const b64 = result.url.substring('data:application/dash+xml;base64,'.length);
+        const bytes = new util.Base64Helper().decodeSync(b64.replace(/[\r\n\s]+/g, ''));
+        const xml = util.TextDecoder.create('utf-8').decodeWithStream(bytes);
+        result.url = localServerService.setDashData(xml);
+        result.status = `${result.status} (DASH代理)`;
+      } catch (_error) {
+      }
+      return result;
+    }
+    // M3U8 ad purification
+    const purifyEnabled = settingsStore.isReady()
+      ? settingsStore.getSync<boolean>(HawkConfig.VIDEO_PURIFY, true)
+      : true;
+    if (purifyEnabled && result.url.toLowerCase().includes('.m3u8')) {
+      try {
+        const cleanM3u8 = await m3u8Purifier.purify(result.url, result.headers || {});
+        if (cleanM3u8.length > 0 && cleanM3u8.includes('#EXTM3U')) {
+          result.url = localServerService.setM3u8Content(cleanM3u8);
+          result.status = `${result.status} (已去广告)`;
+        }
+      } catch (_error) {
+      }
+    }
+    return result;
+  }
+
   private async resolveJsonOrXmlSource(source: SourceBean, playFlag: string, rawUrl: string, selectedParseName: string): Promise<PlaybackResolveResult> {
     const sitePlayUrl = source.playerUrl.trim();
     if (sitePlayUrl.length === 0 && this.isDirectVideo(rawUrl)) {
-      return this.directResult(rawUrl, '直连视频地址');
+      return this.postProcessPlayback(this.directResult(rawUrl, '直连视频地址'));
     }
 
     const selectedParse = this.findParse(selectedParseName);
     if (selectedParse !== undefined) {
-      return this.resolveWithParse(selectedParse, rawUrl);
+      return this.resolveWithParse(selectedParse, rawUrl, playFlag);
     }
 
     const siteParse = this.parseFromSitePlayUrl(sitePlayUrl);
     if (siteParse !== undefined) {
-      return this.resolveWithParse(siteParse, rawUrl);
+      return this.resolveWithParse(siteParse, rawUrl, playFlag);
     }
 
     if (sitePlayUrl.length > 0) {
       return {
-        url: `${sitePlayUrl}${rawUrl}`,
+        url: '',
+        sniffUrl: `${sitePlayUrl}${rawUrl}`,
+        sniffHeaders: {},
         parseName: '站点解析',
-        status: '使用站点 playUrl 拼接播放地址'
+        status: '站点 playUrl 网页嗅探中'
       };
     }
 
     if (apiConfigService.state.vipParseFlags.includes(playFlag) && apiConfigService.state.defaultParse !== undefined) {
-      return this.resolveWithParse(apiConfigService.state.defaultParse, rawUrl);
+      return this.resolveWithParse(apiConfigService.state.defaultParse, rawUrl, playFlag);
     }
 
     return {
-      url: rawUrl,
-      parseName: '原始地址',
-      status: '未命中直连格式或解析标记，暂用原始地址',
-      warning: 'WebView 嗅探解析待迁移'
+      url: '',
+      sniffUrl: rawUrl,
+      sniffHeaders: {},
+      parseName: '网页嗅探',
+      status: '未命中直连，启动 WebView 嗅探'
     };
   }
 
@@ -113,6 +246,8 @@ export class PlaybackService {
         : await this.resolveFromPlayUrl(playUrl, url);
       return {
         url: result.url,
+        sniffUrl: result.sniffUrl,
+        sniffHeaders: result.sniffHeaders,
         parseName: result.parseName,
         status: `type=4 ${result.status}`,
         warning: this.joinWarning(result.warning, warning),
@@ -122,7 +257,7 @@ export class PlaybackService {
       };
     }
 
-    return {
+    return this.postProcessPlayback({
       url: `${playUrl}${url}`,
       parseName: 'type=4',
       status: 'type=4 播放接口直连',
@@ -130,7 +265,75 @@ export class PlaybackService {
       headers: this.parsePlaybackHeaders(root),
       danmu,
       subt
-    };
+    });
+  }
+
+  private async resolveJsSpiderSource(source: SourceBean, playFlag: string, rawUrl: string, selectedParseName: string): Promise<PlaybackResolveResult> {
+    const response = await jsSpiderService.playerContent(source, playFlag, rawUrl, apiConfigService.state.vipParseFlags);
+    if (response.trim().length === 0) {
+      return this.postProcessPlayback(this.directResult(rawUrl, 'JS爬虫返回空，直连尝试'));
+    }
+    let root: Record<string, Object> = {};
+    try {
+      root = asRecord(JSON.parse(response)) as Record<string, Object>;
+    } catch (_error) {
+      return this.postProcessPlayback(this.directResult(response.trim(), 'JS爬虫直连'));
+    }
+    const playUrl = safeString(root, 'playUrl');
+    let url = safeString(root, 'url');
+    if (url.length === 0 && Array.isArray(root['url'])) {
+      const arr = asArray(root['url']);
+      if (arr.length >= 2) {
+        url = String(arr[1]);
+      } else if (arr.length === 1) {
+        url = String(arr[0]);
+      }
+    }
+    if (url.length === 0) {
+      url = rawUrl;
+    }
+    const parse = safeString(root, 'parse', '0') === '1';
+    const jx = safeString(root, 'jx', '0') === '1';
+    const warning = this.subtitleWarning(root);
+    const danmu = this.extractDanmu(root);
+    const subt = this.extractSubtitle(root);
+    const headers = this.parsePlaybackHeaders(root);
+
+    if (parse || jx) {
+      const useUserParse = (playUrl.length === 0 && apiConfigService.state.vipParseFlags.includes(playFlag)) || jx;
+      const result = useUserParse
+        ? await this.resolveWithDefaultOrSelectedParse(url, selectedParseName)
+        : (playUrl.length > 0
+          ? await this.resolveFromPlayUrl(playUrl, url)
+          : {
+              url: '',
+              sniffUrl: url,
+              sniffHeaders: headers,
+              parseName: 'JS爬虫嗅探',
+              status: 'JS爬虫启动网页嗅探'
+            });
+      return {
+        url: result.url,
+        sniffUrl: result.sniffUrl,
+        sniffHeaders: result.sniffHeaders || headers,
+        parseName: result.parseName,
+        status: `JS爬虫 ${result.status}`,
+        warning: this.joinWarning(result.warning, warning),
+        headers: result.headers || headers,
+        danmu,
+        subt
+      };
+    }
+
+    return this.postProcessPlayback({
+      url: `${playUrl}${url}`,
+      parseName: 'JS爬虫',
+      status: 'JS爬虫解析直连',
+      warning,
+      headers,
+      danmu,
+      subt
+    });
   }
 
   private async resolveJsonParse(parse: ParseBean, rawUrl: string): Promise<PlaybackResolveResult> {
@@ -344,21 +547,35 @@ export class PlaybackService {
     };
   }
 
+  /** Mirrors Android `DefaultConfig.isVideoFormat(url)` with negative asset/page exclusions. */
   private isDirectVideo(url: string): boolean {
     const lower = url.toLowerCase();
     if (lower.includes('=http')) {
       return false;
     }
-    return lower.startsWith('rtmp://') ||
-      lower.startsWith('rtsp://') ||
-      lower.includes('.m3u8') ||
-      lower.includes('.mp4') ||
-      lower.includes('.flv') ||
-      lower.includes('.mkv') ||
-      lower.includes('.webm') ||
-      lower.includes('.avi') ||
-      lower.includes('.mov') ||
-      lower.includes('.ts');
+    if (
+      lower.includes('.js') ||
+      lower.includes('.css') ||
+      lower.includes('.jpg') ||
+      lower.includes('.jpeg') ||
+      lower.includes('.png') ||
+      lower.includes('.gif') ||
+      lower.includes('.ico') ||
+      lower.includes('.html') ||
+      lower.includes('.htm') ||
+      lower.includes('rl=')
+    ) {
+      return false;
+    }
+    if (lower.startsWith('rtmp://') || lower.startsWith('rtsp://') || lower.startsWith('file://')) {
+      return true;
+    }
+    return /\.(m3u8|mp4|flv|mkv|webm|avi|mov|rm|rmvb|wmv|mpg|mpeg|ts|mpd)(\?|$|#)/i.test(lower) ||
+      lower.includes('video/tos') ||
+      lower.includes('ixigua') ||
+      lower.includes('dycdn-tos') ||
+      lower.includes('/m3u8?pt=m3u8') ||
+      lower.includes('m3u8play.php');
   }
 }
 

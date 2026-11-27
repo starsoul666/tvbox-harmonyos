@@ -11,6 +11,8 @@ interface BackupBundle {
   vodRecord: string;
   vodCollect: string;
   searchHistory: string;
+  storageDrive?: string;
+  appLaunchItems?: string;
 }
 
 export class SettingsStore {
@@ -100,12 +102,14 @@ export class SettingsStore {
       settings[key] = allKeys[key];
     }
     const bundle: BackupBundle = {
-      version: 1,
+      version: 2,
       timestamp: Date.now(),
       settings,
       vodRecord: this.readRawFile('vodRecord.json'),
       vodCollect: this.readRawFile('vodCollect.json'),
-      searchHistory: this.readRawFile('searchHistory.json')
+      searchHistory: this.readRawFile('searchHistory.json'),
+      storageDrive: this.readRawFile('storageDrive.json'),
+      appLaunchItems: this.readRawFile('appLaunchItems.json')
     };
     const fileName = `backup_${bundle.timestamp}.json`;
     const filePath = `${dir}/${fileName}`;
@@ -118,6 +122,11 @@ export class SettingsStore {
       }
     } catch (_error) {
       return '';
+    }
+    // Android `BackupDialog`: keep at most 10 backups.
+    const allBackups = this.listBackups();
+    for (let i = 10; i < allBackups.length; i++) {
+      this.deleteBackup(allBackups[i]);
     }
     return fileName;
   }
@@ -149,16 +158,57 @@ export class SettingsStore {
       await this.pref.put(key, bundle.settings[key]);
     }
     await this.pref.flush();
-    if (bundle.vodRecord) {
+    if (bundle.vodRecord !== undefined && bundle.vodRecord.length > 0) {
       this.writeRawFile('vodRecord.json', bundle.vodRecord);
     }
-    if (bundle.vodCollect) {
+    if (bundle.vodCollect !== undefined && bundle.vodCollect.length > 0) {
       this.writeRawFile('vodCollect.json', bundle.vodCollect);
     }
-    if (bundle.searchHistory) {
+    if (bundle.searchHistory !== undefined && bundle.searchHistory.length > 0) {
       this.writeRawFile('searchHistory.json', bundle.searchHistory);
     }
+    if (bundle.storageDrive !== undefined && bundle.storageDrive.length > 0) {
+      this.writeRawFile('storageDrive.json', bundle.storageDrive);
+    }
+    if (bundle.appLaunchItems !== undefined && bundle.appLaunchItems.length > 0) {
+      this.writeRawFile('appLaunchItems.json', bundle.appLaunchItems);
+    }
     return true;
+  }
+
+  /** Deletes persisted app data files (drives, apps, config caches, wallpaper) during full reset. */
+  clearAllAppFiles(): void {
+    const filesDir = this.getFilesDir();
+    if (!filesDir) {
+      return;
+    }
+    const namedFiles: string[] = [
+      'vodRecord.json',
+      'vodCollect.json',
+      'searchHistory.json',
+      'storageDrive.json',
+      'appLaunchItems.json',
+      'wp'
+    ];
+    for (const name of namedFiles) {
+      try {
+        fs.unlinkSync(`${filesDir}/${name}`);
+      } catch (_error) {
+      }
+    }
+    // Also clean MD5-named config cache files.
+    try {
+      const entries = fs.listFileSync(filesDir);
+      for (const entry of entries) {
+        if (/^[a-f0-9]{32}$/i.test(entry)) {
+          try {
+            fs.unlinkSync(`${filesDir}/${entry}`);
+          } catch (_error) {
+          }
+        }
+      }
+    } catch (_error) {
+    }
   }
 
   listBackups(): string[] {

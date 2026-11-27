@@ -1,17 +1,11 @@
+import fs from '@ohos.file.fs';
 import { HttpClient } from './HttpClient';
 import { errorMessage } from '../utils/ErrorUtil';
 
-/**
- * A single danmaku comment parsed from Bilibili XML format.
- *
- * Android uses the FlameDanmaku library (`master.flame.danmaku`). HarmonyOS has no
- * equivalent, so we parse the same XML format into plain objects and render with
- * ArkUI animated Text components.
- */
 export interface DanmuItem {
   /** Appearance time in milliseconds from video start. */
   timeMs: number;
-  /** 1=scroll RL, 4=bottom, 5=top. Only scroll RL is rendered in the first pass. */
+  /** 1=scroll RL, 4=bottom fixed, 5=top fixed. */
   type: number;
   /** Font size in px (pre-scale). */
   size: number;
@@ -34,12 +28,7 @@ export class DanmuService {
   private readonly httpClient: HttpClient = new HttpClient();
 
   /**
-   * Resolves the danmu source and parses it into DanmuItem[].
-   *
-   * The `source` can be:
-   * - An HTTP/HTTPS URL to a Bilibili XML file
-   * - A raw XML string starting with `<?xml` or `<i`
-   * - Empty (returns [])
+   * Loads Bilibili XML danmaku from HTTP(S) URL, local `file://` path, or raw XML string.
    */
   async load(source: string): Promise<DanmuItem[]> {
     const trimmed = source.trim();
@@ -51,7 +40,15 @@ export class DanmuService {
         const xml = await this.httpClient.getText(trimmed);
         return this.parseXml(xml);
       } catch (error) {
-        throw new Error(`Danmu fetch failed: ${errorMessage(error)}`);
+        throw new Error(`Danmu fetch failed: ${errorMessage(error as Error)}`);
+      }
+    }
+    if (trimmed.startsWith('file://')) {
+      try {
+        const xml = fs.readTextSync(trimmed.substring(7));
+        return this.parseXml(xml);
+      } catch (error) {
+        throw new Error(`Local danmu read failed: ${errorMessage(error as Error)}`);
       }
     }
     if (trimmed.startsWith('<?xml') || trimmed.startsWith('<i')) {
@@ -60,15 +57,10 @@ export class DanmuService {
     return [];
   }
 
-  /**
-   * Parses Bilibili danmaku XML: `<i><d p="time,type,size,color,...">text</d>...</i>`
-   *
-   * The `p` attribute is a comma-separated string. We only need the first 4 fields:
-   * time (seconds), type, size, color. Fields 5-8 (timestamp, pool, user, rowid) are ignored.
-   */
+  /** Parses Bilibili danmaku XML including CDATA content. */
   parseXml(xml: string): DanmuItem[] {
     const items: DanmuItem[] = [];
-    const regex = /<d\s+[^>]*p="([^"]*)"[^>]*>([^<]*)<\/d>/g;
+    const regex = /<d\s+[^>]*p="([^"]*)"[^>]*>([\s\S]*?)<\/d>/g;
     let match: RegExpExecArray | null;
     while ((match = regex.exec(xml)) !== null) {
       const params = match[1].split(',');
@@ -79,7 +71,11 @@ export class DanmuService {
       const type = Number(params[1]);
       const size = Number(params[2]);
       const color = Number(params[3]) & 0x00FFFFFF;
-      const text = this.decodeXmlEntities(match[2]);
+      let rawText = match[2].trim();
+      if (rawText.startsWith('<![CDATA[') && rawText.endsWith(']]>')) {
+        rawText = rawText.substring(9, rawText.length - 3);
+      }
+      const text = this.decodeXmlEntities(rawText).trim();
       if (!Number.isFinite(timeSec) || text.length === 0) {
         continue;
       }

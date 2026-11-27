@@ -45,16 +45,37 @@ export struct SubtitleOverlay {
       return;
     }
     const pos = this.session.currentPositionMs + this.delayMs;
-    let found = '';
-    for (const cue of this.cues) {
-      if (pos >= cue.startMs && pos <= cue.endMs) {
-        found = cue.text;
-        break;
-      }
-    }
+    const found = this.findCueBinary(pos);
     if (found !== this.currentText) {
       this.currentText = found;
     }
+  }
+
+  /** Binary search matching Android `SubtitleFinder` for O(log N) lookup on large ASS/SRT files. */
+  private findCueBinary(pos: number): string {
+    let lo = 0;
+    let hi = this.cues.length - 1;
+    let candidate = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (this.cues[mid].startMs <= pos) {
+        candidate = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    if (candidate < 0) {
+      return '';
+    }
+    const matched: string[] = [];
+    for (let i = candidate; i >= 0 && i >= candidate - 4; i--) {
+      const cue = this.cues[i];
+      if (pos >= cue.startMs && pos <= cue.endMs) {
+        matched.unshift(cue.text);
+      }
+    }
+    return matched.join('\n');
   }
 
   private textColor(): string {

@@ -57,13 +57,12 @@ export class HttpClient {
     return DnsUrls[index];
   }
 
-  private proxyHost(): string {
+  private proxySetting(): ProxySetting | null {
     if (!settingsStore.isReady()) {
-      return '';
+      return null;
     }
     const raw = settingsStore.getSync<string>(HawkConfig.PROXY_SERVER, '');
-    const parsed = parseProxy(raw);
-    return parsed ? parsed.host : '';
+    return parseProxy(raw);
   }
 
   private buildOptions(method: http.RequestMethod, headers: HttpHeaders, body: string | undefined,
@@ -88,8 +87,13 @@ export class HttpClient {
     if (doh.length > 0) {
       options.dnsOverHttps = doh;
     }
-    if (this.proxyHost().length > 0) {
-      options.usingProxy = true;
+    const proxy = this.proxySetting();
+    if (proxy !== null) {
+      options.usingProxy = {
+        host: proxy.host,
+        port: proxy.port,
+        exclusionList: ['127.0.0.1', 'localhost']
+      };
     }
     return options;
   }
@@ -100,6 +104,21 @@ export class HttpClient {
       const response = await request.request(url,
         this.buildOptions(http.RequestMethod.GET, headers || {}, undefined, undefined));
       return response.result.toString();
+    } finally {
+      request.destroy();
+    }
+  }
+
+  async getArrayBuffer(url: string, headers?: HttpHeaders): Promise<ArrayBuffer> {
+    const request = http.createHttp();
+    try {
+      const options = this.buildOptions(http.RequestMethod.GET, headers || {}, undefined, undefined);
+      options.expectDataType = http.HttpDataType.ARRAY_BUFFER;
+      const response = await request.request(url, options);
+      if (response.result instanceof ArrayBuffer) {
+        return response.result;
+      }
+      return new ArrayBuffer(0);
     } finally {
       request.destroy();
     }

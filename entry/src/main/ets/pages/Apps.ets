@@ -24,6 +24,14 @@ struct Apps {
     this.initPage();
   }
 
+  onBackPress(): boolean {
+    if (this.deleteMode) {
+      this.deleteMode = false;
+      return true;
+    }
+    return false;
+  }
+
   async initPage(): Promise<void> {
     await settingsStore.init(getContext(this));
     await appearanceService.init();
@@ -174,6 +182,12 @@ struct Apps {
     .borderRadius(16)
     .border({ width: 1, color: this.deleteMode ? '#ef4444' : this.theme().panelBg })
     .onClick(() => this.onAppClicked(item))
+    .gesture(
+      LongPressGesture()
+        .onAction(() => {
+          this.deleteMode = !this.deleteMode;
+        })
+    )
   }
 
   build() {

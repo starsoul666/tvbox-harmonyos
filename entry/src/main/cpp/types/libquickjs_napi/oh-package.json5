@@ -1,0 +1,6 @@
+{
+  "name": "libquickjs_napi.so",
+  "types": "./index.d.ts",
+  "version": "1.0.0",
+  "description": "QuickJS C++ NAPI runtime for TVBox JavaScript spiders"
+}

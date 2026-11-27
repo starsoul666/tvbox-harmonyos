@@ -10,13 +10,17 @@ interface ScrollingDanmu {
   offsetX: number;
 }
 
+interface FixedDanmu {
+  id: number;
+  text: string;
+  color: string;
+  fontSize: number;
+  row: number;
+}
+
 /**
- * ArkUI danmaku overlay that renders Bilibili-style scrolling comments.
- *
- * Android uses the FlameDanmaku library (`master.flame.danmaku`). This component
- * provides an equivalent using ArkUI `animateTo` + `translate` for right-to-left
- * scrolling text. It polls `PlaybackSession.currentPositionMs` on its own timer
- * to avoid ArkUI `@Prop` limitations with complex types.
+ * ArkUI danmaku overlay supporting scrolling RL (type 1), top-fixed (type 5),
+ * and bottom-fixed (type 4) Bilibili comments synchronized with PlaybackSession.
  */
 @Component
 export struct DanmuOverlay {
@@ -26,10 +30,13 @@ export struct DanmuOverlay {
   visible: boolean = false;
 
   @State activeItems: ScrollingDanmu[] = [];
+  @State topItems: FixedDanmu[] = [];
+  @State bottomItems: FixedDanmu[] = [];
   private nextId: number = 0;
   private lastScanMs: number = 0;
   private rowOccupiedUntil: number[] = [];
   private timer: number = -1;
+  private lastItemsRef: DanmuItem[] = [];
 
   aboutToAppear(): void {
     this.rowOccupiedUntil = new Array(this.config.maxLine).fill(0);
@@ -43,21 +50,28 @@ export struct DanmuOverlay {
     }
   }
 
-  /** Called by parent when items change (new episode). */
   reset(): void {
     this.activeItems = [];
+    this.topItems = [];
+    this.bottomItems = [];
     this.lastScanMs = 0;
     this.rowOccupiedUntil = new Array(this.config.maxLine).fill(0);
   }
 
   private scan(): void {
-    if (!this.visible || !this.config.open || this.items.length === 0) {
+    if (this.items !== this.lastItemsRef) {
+      this.lastItemsRef = this.items;
+      this.reset();
+    }
+    if (!this.visible || !this.config.open || this.items.length === 0 || !this.session.isPlaying) {
       return;
     }
     const pos = this.session.currentPositionMs;
     if (pos < this.lastScanMs) {
       this.lastScanMs = pos;
       this.activeItems = [];
+      this.topItems = [];
+      this.bottomItems = [];
       this.rowOccupiedUntil = new Array(this.config.maxLine).fill(0);
       return;
     }
@@ -71,15 +85,41 @@ export struct DanmuOverlay {
   }
 
   private addDanmu(item: DanmuItem): void {
+    const id = this.nextId++;
+    const fontSize = Math.max(12, Math.round(item.size * this.config.sizeScale));
+    const colorStr = this.config.randomColor ? this.randomColor() : this.colorToHex(item.color);
+
+    if (item.type === 5) {
+      if (this.topItems.length >= 3) {
+        return;
+      }
+      const fixed: FixedDanmu = { id, text: item.text, color: colorStr, fontSize, row: this.topItems.length };
+      this.topItems = this.topItems.concat([fixed]);
+      setTimeout(() => {
+        this.topItems = this.topItems.filter((x: FixedDanmu) => x.id !== id);
+      }, 4000);
+      return;
+    }
+
+    if (item.type === 4) {
+      if (this.bottomItems.length >= 3) {
+        return;
+      }
+      const fixed: FixedDanmu = { id, text: item.text, color: colorStr, fontSize, row: this.bottomItems.length };
+      this.bottomItems = this.bottomItems.concat([fixed]);
+      setTimeout(() => {
+        this.bottomItems = this.bottomItems.filter((x: FixedDanmu) => x.id !== id);
+      }, 4000);
+      return;
+    }
+
     const row = this.findFreeRow();
     if (row < 0) {
       return;
     }
-    const id = this.nextId++;
-    const fontSize = Math.round(item.size * this.config.sizeScale);
-    const colorStr = this.config.randomColor ? this.randomColor() : this.colorToHex(item.color);
-    const duration = Math.round(8000 / this.config.speed);
-    this.rowOccupiedUntil[row] = Date.now() + duration * 0.6;
+    const factor = this.config.speed > 0 ? this.config.speed : 1.5;
+    const duration = Math.round(5200 * factor);
+    this.rowOccupiedUntil[row] = Date.now() + duration * 0.55;
     const scrolling: ScrollingDanmu = {
       id,
       text: item.text,
@@ -135,20 +175,54 @@ export struct DanmuOverlay {
   }
 
   private rowTopY(row: number): number {
-    return 20 + row * 38;
+    return 18 + row * 34;
   }
 
   build() {
     Stack({ alignContent: Alignment.Start }) {
+      // Scrolling RL danmaku
       ForEach(this.activeItems, (item: ScrollingDanmu) => {
         Text(item.text)
           .fontSize(item.fontSize)
           .fontColor(item.color)
           .fontWeight(FontWeight.Medium)
+          .textShadow({ radius: 2, color: '#000000', offsetX: 1, offsetY: 1 })
           .translate({ x: `${item.offsetX}%` })
           .position({ y: this.rowTopY(item.row) })
           .opacity(this.config.alpha)
-      }, (item: ScrollingDanmu) => `${item.id}`)
+      }, (item: ScrollingDanmu) => `s-${item.id}`)
+
+      // Top-fixed danmaku (type 5)
+      Column() {
+        ForEach(this.topItems, (item: FixedDanmu) => {
+          Text(item.text)
+            .fontSize(item.fontSize)
+            .fontColor(item.color)
+            .fontWeight(FontWeight.Medium)
+            .textShadow({ radius: 2, color: '#000000', offsetX: 1, offsetY: 1 })
+            .opacity(this.config.alpha)
+            .margin({ top: 4 })
+        }, (item: FixedDanmu) => `t-${item.id}`)
+      }
+      .width('100%')
+      .alignItems(HorizontalAlign.Center)
+      .position({ y: 16 })
+
+      // Bottom-fixed danmaku (type 4)
+      Column() {
+        ForEach(this.bottomItems, (item: FixedDanmu) => {
+          Text(item.text)
+            .fontSize(item.fontSize)
+            .fontColor(item.color)
+            .fontWeight(FontWeight.Medium)
+            .textShadow({ radius: 2, color: '#000000', offsetX: 1, offsetY: 1 })
+            .opacity(this.config.alpha)
+            .margin({ bottom: 4 })
+        }, (item: FixedDanmu) => `b-${item.id}`)
+      }
+      .width('100%')
+      .alignItems(HorizontalAlign.Center)
+      .position({ y: '78%' })
     }
     .width('100%')
     .height('100%')

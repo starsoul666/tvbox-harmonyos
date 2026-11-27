@@ -6,7 +6,7 @@ import { PlaybackSession } from '../../domain/playback/PlaybackSession';
 @Component
 export struct PlayerSurface {
   session: PlaybackSession = new PlaybackSession();
-  private controller: XComponentController = new XComponentController();
+  controller: XComponentController = new XComponentController();
 
   build() {
     XComponent({

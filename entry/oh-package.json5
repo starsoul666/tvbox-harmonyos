@@ -6,5 +6,7 @@
   "main": "",
   "author": "",
   "license": "",
-  "dependencies": {}
+  "dependencies": {
+    "libquickjs_napi.so": "file:./src/main/cpp/types/libquickjs_napi"
+  }
 }

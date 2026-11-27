@@ -2,6 +2,8 @@
 oh_modules/
 build/
 entry/build/
+.cxx/
+entry/.cxx/
 .idea/
 local.properties
 *.hap
