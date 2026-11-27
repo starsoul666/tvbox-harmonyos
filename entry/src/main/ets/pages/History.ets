@@ -1,13 +1,17 @@
 import router from '@ohos.router';
 import promptAction from '@ohos.promptAction';
 import { HawkConfig } from '../constants/HawkConfig';
-import { HomeNumValues } from '../constants/AppDefaults';
 import { VodInfo } from '../models/TvBoxModels';
+import { AppBackdrop } from '../components/common/AppBackdrop';
+import { VodPosterCard } from '../components/common/VodPosterCard';
 import { apiConfigService } from '../services/ApiConfigService';
 import { appearanceService, FeatureLabels, ThemePalette } from '../services/AppearanceService';
 import { settingsStore } from '../services/SettingsStore';
 import { vodDataStore } from '../services/VodDataStore';
 
+/**
+ * 1:1 Android `HistoryActivity` (`activity_history.xml`).
+ */
 @Entry
 @Component
 struct History {
@@ -15,24 +19,13 @@ struct History {
   @State deleteMode: boolean = false;
   @State confirmClearVisible: boolean = false;
   @State themeSelect: number = 0;
-  @State localeSelect: number = 0;
 
   aboutToAppear(): void {
     this.initPage();
   }
 
-  async initPage(): Promise<void> {
-    await settingsStore.init(getContext(this));
-    await appearanceService.init();
-    this.themeSelect = await settingsStore.get<number>(HawkConfig.THEME_SELECT, 0);
-    this.localeSelect = await settingsStore.get<number>(HawkConfig.HOME_LOCALE, 0);
-    await this.refresh();
-  }
-
   onPageShow(): void {
-    this.themeSelect = settingsStore.getSync<number>(HawkConfig.THEME_SELECT, this.themeSelect);
-    this.localeSelect = settingsStore.getSync<number>(HawkConfig.HOME_LOCALE, this.localeSelect);
-    this.refresh();
+    this.refreshRecords();
   }
 
   onBackPress(): boolean {
@@ -47,82 +40,15 @@ struct History {
     return false;
   }
 
-  /** Android `HOME_NUM` controls how many history rows are kept visible. */
-  async refresh(): Promise<void> {
-    const numIndex = await settingsStore.get<number>(HawkConfig.HOME_NUM, 4);
-    const limit = numIndex >= 0 && numIndex < HomeNumValues.length ? HomeNumValues[numIndex] : HomeNumValues[0];
-    this.records = vodDataStore.getAllVodRecord(limit);
+  async initPage(): Promise<void> {
+    await settingsStore.init(getContext(this));
+    await appearanceService.init();
+    this.themeSelect = await settingsStore.get<number>(HawkConfig.THEME_SELECT, 0);
+    this.refreshRecords();
   }
 
-  sourceDisplayName(sourceKey: string | undefined): string {
-    if (sourceKey === undefined || sourceKey.length === 0) {
-      return '';
-    }
-    if (sourceKey === '_drive') {
-      return this.localeSelect === 1 ? 'Drive' : '网盘';
-    }
-    const source = apiConfigService.state.sourceBeanList[sourceKey];
-    return source !== undefined ? source.name : sourceKey;
-  }
-
-  openRecord(item: VodInfo): void {
-    if (this.deleteMode) {
-      vodDataStore.deleteVodRecord(item.sourceKey || '', item.id);
-      this.refresh();
-      return;
-    }
-    // Drive items have no VOD detail page; play directly.
-    if (item.sourceKey === '_drive' && item.last !== undefined && item.last.length > 0) {
-      router.pushUrl({
-        url: 'pages/Play',
-        params: {
-          sourceKey: '_drive',
-          vodId: item.id,
-          vodName: item.name,
-          playFlag: item.playFlag || 'Drive',
-          playIndex: `${item.playIndex}`,
-          playUrl: item.last,
-          rawUrl: item.rawUrl || item.last,
-          episodeName: item.playNote || item.name,
-          playerCfg: item.playerCfg || ''
-        }
-      });
-      return;
-    }
-    // Android `HistoryActivity` opens `DetailActivity` so all episodes/flags are loaded.
-    const sourceKey = item.sourceKey || '';
-    if (sourceKey.length > 0 && apiConfigService.state.sourceBeanList[sourceKey] === undefined) {
-      router.pushUrl({
-        url: 'pages/Search',
-        params: { keyword: item.name }
-      });
-      return;
-    }
-    router.pushUrl({
-      url: 'pages/Detail',
-      params: {
-        sourceKey,
-        vodId: item.id
-      }
-    });
-  }
-
-  clearAllConfirmed(): void {
-    vodDataStore.deleteVodRecordAll();
-    this.deleteMode = false;
-    this.confirmClearVisible = false;
-    this.refresh();
-    promptAction.showToast({ message: this.labels().historyCleared });
-  }
-
-  progressText(item: VodInfo): string {
-    const progress = item.progress === undefined ? 0 : item.progress;
-    const duration = item.duration === undefined ? 0 : item.duration;
-    if (progress <= 0 || duration <= 0) {
-      return '';
-    }
-    const percent = Math.floor((progress / duration) * 100);
-    return `${this.labels().watchedPrefix}${percent > 100 ? 100 : percent}%`;
+  refreshRecords(): void {
+    this.records = vodDataStore.getAllVodRecord(200);
   }
 
   theme(): ThemePalette {
@@ -130,223 +56,245 @@ struct History {
   }
 
   labels(): FeatureLabels {
-    appearanceService.setLocale(this.localeSelect);
     return appearanceService.featureLabels();
   }
 
-  @Builder
-  confirmClearDialog() {
-    Stack() {
-      Row()
-        .width('100%')
-        .height('100%')
-        .backgroundColor('#99000000')
-        .onClick(() => this.confirmClearVisible = false)
-
-      Column() {
-        Text(this.localeSelect === 1 ? 'Clear All History?' : '确定清空全部观看历史？')
-          .fontSize(20)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(this.theme().text)
-        Text(this.localeSelect === 1 ? 'This action cannot be undone.' : '清空后将无法恢复观看记录。')
-          .fontSize(14)
-          .fontColor(this.theme().mutedText)
-          .margin({ top: 10 })
-        Row() {
-          Button(this.localeSelect === 1 ? 'Cancel' : '取消')
-            .height(40)
-            .layoutWeight(1)
-            .backgroundColor(this.theme().panelBg)
-            .fontColor(this.theme().text)
-            .onClick(() => this.confirmClearVisible = false)
-          Button(this.localeSelect === 1 ? 'Clear All' : '确认清空')
-            .height(40)
-            .layoutWeight(1)
-            .margin({ left: 12 })
-            .backgroundColor(this.theme().primary)
-            .fontColor('#ffffff')
-            .onClick(() => this.clearAllConfirmed())
-        }
-        .width('100%')
-        .margin({ top: 20 })
-      }
-      .width(360)
-      .padding(22)
-      .backgroundColor(this.theme().cardBg)
-      .borderRadius(16)
+  resolveSourceName(item: VodInfo): string {
+    if (item.sourceKey === '_drive') {
+      return '聚盘';
     }
-    .width('100%')
-    .height('100%')
+    if (item.sourceKey !== undefined && item.sourceKey.length > 0) {
+      const s = apiConfigService.state.sourceBeanList[item.sourceKey];
+      if (s !== undefined) {
+        return s.name;
+      }
+    }
+    return '';
+  }
+
+  progressNote(item: VodInfo): string {
+    const parts: string[] = [];
+    if (item.playNote !== undefined && item.playNote.length > 0) {
+      parts.push(item.playNote);
+    }
+    if (item.progress !== undefined && item.duration !== undefined && item.duration > 0) {
+      const pct = Math.min(100, Math.max(0, Math.round((item.progress / item.duration) * 100)));
+      parts.push(`${pct}%`);
+    }
+    return parts.join(' · ');
+  }
+
+  onCardClick(item: VodInfo): void {
+    if (this.deleteMode) {
+      if (item.sourceKey !== undefined) {
+        vodDataStore.deleteVodRecord(item.sourceKey, item.id);
+      }
+      this.refreshRecords();
+      return;
+    }
+    if (item.sourceKey === '_drive' && item.rawUrl !== undefined && item.rawUrl.length > 0) {
+      router.pushUrl({
+        url: 'pages/Play',
+        params: {
+          sourceKey: '_drive',
+          vodId: item.id,
+          playFlag: item.playFlag || 'drive',
+          playIndex: `${item.playIndex}`,
+          playUrl: item.rawUrl,
+          rawUrl: item.rawUrl,
+          episodeName: item.playNote || item.name
+        }
+      });
+      return;
+    }
+    const key = item.sourceKey || '';
+    if (key.length > 0 && apiConfigService.state.sourceBeanList[key] !== undefined) {
+      router.pushUrl({
+        url: 'pages/Detail',
+        params: { sourceKey: key, vodId: item.id, vodName: item.name, vodPic: item.pic || '' }
+      });
+      return;
+    }
+    router.pushUrl({ url: 'pages/FastSearch', params: { keyword: item.name } });
   }
 
   build() {
     Stack() {
+      AppBackdrop()
+
       Column() {
-        Row() {
-          Text(this.labels().back)
-            .fontSize(18)
-            .fontColor(this.theme().text)
-            .focusable(true)
-            .onClick(() => router.back())
+        // Android `activity_history.xml` Header
+        Row({ space: 10 }) {
+          Row() {
+            Image($r('app.media.v_back'))
+              .width(20)
+              .height(20)
+              .fillColor('#FFFFFF')
+          }
+          .width(34)
+          .height(34)
+          .justifyContent(FlexAlign.Center)
+          .backgroundColor('#55000000')
+          .borderRadius(17)
+          .onClick(() => router.back())
+
           Row()
-            .width(5)
-            .height(22)
+            .width(4)
+            .height(24)
             .backgroundColor(this.theme().primary)
-            .borderRadius(3)
-            .margin({ left: 16 })
+            .borderRadius(2)
+
           Text(this.labels().historyTitle)
-            .fontSize(24)
+            .fontSize(22)
             .fontWeight(FontWeight.Bold)
-            .fontColor(this.theme().text)
-            .margin({ left: 10 })
-            .layoutWeight(1)
-          Text(`${this.records.length}${this.labels().countSuffix}`)
-            .fontSize(14)
-            .fontColor(this.theme().mutedText)
-            .margin({ right: 12 })
-          Button(this.deleteMode ? this.labels().done : this.labels().delete)
-            .height(36)
-            .backgroundColor(this.deleteMode ? this.theme().primary : this.theme().panelBg)
-            .fontColor(this.theme().text)
-            .enabled(this.records.length > 0)
-            .onClick(() => this.deleteMode = !this.deleteMode)
-          Button(this.labels().clear)
-            .height(36)
-            .margin({ left: 10 })
-            .backgroundColor(this.theme().panelBg)
-            .fontColor(this.theme().text)
-            .enabled(this.records.length > 0)
-            .onClick(() => this.confirmClearVisible = true)
+            .fontColor('#FFFFFF')
+
+          Blank()
+
+          if (this.deleteMode) {
+            Text('点击卡片即可删除，返回键退出')
+              .fontSize(13)
+              .fontColor('#FCA5A5')
+              .margin({ right: 6 })
+          }
+
+          Row() {
+            Image($r('app.media.icon_delete'))
+              .width(20)
+              .height(20)
+              .fillColor('#FFFFFF')
+          }
+          .width(36)
+          .height(36)
+          .justifyContent(FlexAlign.Center)
+          .backgroundColor(this.deleteMode ? this.theme().primary70 : '#55000000')
+          .borderRadius(18)
+          .border(this.deleteMode ? { width: 1.5, color: '#FFFFFF' } : { width: 0 })
+          .onClick(() => this.deleteMode = !this.deleteMode)
+
+          Row() {
+            Image($r('app.media.icon_clear'))
+              .width(20)
+              .height(20)
+              .fillColor('#FFFFFF')
+          }
+          .width(36)
+          .height(36)
+          .justifyContent(FlexAlign.Center)
+          .backgroundColor('#55000000')
+          .borderRadius(18)
+          .onClick(() => {
+            if (this.records.length > 0) {
+              this.confirmClearVisible = true;
+            }
+          })
         }
         .width('100%')
+        .padding({ left: 24, right: 24, top: 14, bottom: 10 })
         .alignItems(VerticalAlign.Center)
 
-        if (this.deleteMode) {
-          Text(this.labels().historyDeleteHint)
-            .fontSize(13)
-            .fontColor(this.theme().warningText)
-            .margin({ top: 10 })
-            .width('100%')
-        }
-
         if (this.records.length === 0) {
-          Column() {
-            Text(this.labels().emptyHistory).fontSize(17).fontColor(this.theme().mutedText)
+          Column({ space: 8 }) {
+            Image($r('app.media.icon_empty'))
+              .width(56)
+              .height(56)
+              .fillColor('#80FFFFFF')
+            Text(this.labels().emptyHistory)
+              .fontSize(15)
+              .fontColor('#CCFFFFFF')
           }
           .width('100%')
           .layoutWeight(1)
           .justifyContent(FlexAlign.Center)
         } else {
           Grid() {
-            ForEach(this.records, (item: VodInfo) => {
+            ForEach(this.records, (item: VodInfo, idx: number) => {
               GridItem() {
-                Stack({ alignContent: Alignment.TopStart }) {
-                  Column() {
-                    Stack({ alignContent: Alignment.BottomStart }) {
-                      if (item.pic !== undefined && item.pic.length > 0) {
-                        Image(item.pic)
-                          .width('100%')
-                          .height(168)
-                          .borderRadius({ topLeft: 10, topRight: 10 })
-                          .objectFit(ImageFit.Cover)
-                          .alt($r('app.media.app_icon'))
-                      } else {
-                        Column() {
-                          Text(item.name.length > 0 ? item.name.substring(0, 1) : '▶')
-                            .fontSize(28)
-                            .fontWeight(FontWeight.Bold)
-                            .fontColor(this.theme().mutedText)
-                        }
-                        .width('100%')
-                        .height(168)
-                        .backgroundColor(this.theme().panelBg)
-                        .borderRadius({ topLeft: 10, topRight: 10 })
-                        .justifyContent(FlexAlign.Center)
-                      }
-                      if ((item.playNote || '').length > 0 || this.progressText(item).length > 0) {
-                        Text(`${item.playNote || ''} ${this.progressText(item)}`.trim())
-                          .fontSize(11)
-                          .fontColor('#ffffff')
-                          .maxLines(1)
-                          .textOverflow({ overflow: TextOverflow.Ellipsis })
-                          .width('100%')
-                          .padding({ left: 8, right: 8, top: 4, bottom: 4 })
-                          .backgroundColor('#aa000000')
-                      }
-                    }
-                    .width('100%')
-
-                    Text(item.name)
-                      .fontSize(14)
-                      .fontWeight(FontWeight.Medium)
-                      .fontColor(this.theme().text)
-                      .width('100%')
-                      .padding({ left: 8, right: 8, top: 8, bottom: 8 })
-                      .maxLines(1)
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  }
-                  .width('100%')
-                  .backgroundColor(this.deleteMode ? '#2f1414' : this.theme().cardBg)
-                  .borderRadius(10)
-
-                  if (this.sourceDisplayName(item.sourceKey).length > 0) {
-                    Text(this.sourceDisplayName(item.sourceKey))
-                      .fontSize(10)
-                      .fontColor('#ffffff')
-                      .maxLines(1)
-                      .padding({ left: 6, right: 6, top: 3, bottom: 3 })
-                      .backgroundColor(this.theme().primary)
-                      .borderRadius({ topLeft: 10, bottomRight: 8 })
-                  }
-
-                  if (this.deleteMode) {
-                    Column() {
-                      Text(this.labels().remove)
-                        .fontSize(14)
-                        .fontWeight(FontWeight.Bold)
-                        .fontColor('#ffffff')
-                        .padding({ left: 10, right: 10, top: 4, bottom: 4 })
-                        .backgroundColor('#ccdc2626')
-                        .borderRadius(8)
-                    }
-                    .width('100%')
-                    .height('100%')
-                    .backgroundColor('#55000000')
-                    .borderRadius(10)
-                    .justifyContent(FlexAlign.Center)
-                    .alignItems(HorizontalAlign.Center)
-                  }
-                }
-                .width('100%')
-                .focusable(true)
-                .onClick(() => this.openRecord(item))
-                .gesture(
-                  LongPressGesture({ repeat: false })
-                    .onAction(() => {
-                      this.deleteMode = !this.deleteMode;
-                    })
-                )
+                VodPosterCard({
+                  item: {
+                    id: item.id,
+                    tid: item.tid,
+                    name: item.name,
+                    pic: item.pic,
+                    note: this.progressNote(item),
+                    seriesFlags: [],
+                    seriesMap: {},
+                    playIndex: item.playIndex,
+                    playGroup: item.playGroup,
+                    playGroupCount: item.playGroupCount,
+                    sourceKey: item.sourceKey
+                  },
+                  cardWidth: 0,
+                  cardHeight: 178,
+                  topBadge: this.resolveSourceName(item),
+                  deleteMode: this.deleteMode,
+                  accentColor: this.theme().primary,
+                  onCardClick: () => this.onCardClick(item),
+                  onCardLongPress: () => this.deleteMode = !this.deleteMode
+                })
               }
-            }, (item: VodInfo) => `${item.sourceKey || ''}:${item.id}:${item.playNote || ''}`)
+            }, (item: VodInfo, idx: number) => `${item.sourceKey || ''}_${item.id}_${idx}`)
           }
           .columnsTemplate('1fr 1fr 1fr 1fr 1fr')
           .columnsGap(14)
           .rowsGap(14)
           .width('100%')
           .layoutWeight(1)
-          .margin({ top: 14 })
+          .padding({ left: 28, right: 28, top: 6, bottom: 18 })
         }
       }
       .width('100%')
       .height('100%')
-      .padding({ left: 32, right: 32, top: 24, bottom: 20 })
 
       if (this.confirmClearVisible) {
-        this.confirmClearDialog()
+        Stack({ alignContent: Alignment.Center }) {
+          Column()
+            .width('100%')
+            .height('100%')
+            .backgroundColor('#80000000')
+            .onClick(() => this.confirmClearVisible = false)
+
+          Column({ space: 14 }) {
+            Text('清空观看历史')
+              .fontSize(17)
+              .fontWeight(FontWeight.Bold)
+              .fontColor('#FFFFFF')
+            Text('确定要删除全部观看历史记录吗？')
+              .fontSize(14)
+              .fontColor('#CCFFFFFF')
+            Row({ space: 12 }) {
+              Button('取消')
+                .height(36)
+                .layoutWeight(1)
+                .backgroundColor('#803D3D3D')
+                .fontColor('#FFFFFF')
+                .onClick(() => this.confirmClearVisible = false)
+              Button('确定清空')
+                .height(36)
+                .layoutWeight(1)
+                .backgroundColor(this.theme().primary)
+                .fontColor('#FFFFFF')
+                .onClick(() => {
+                  vodDataStore.deleteVodRecordAll();
+                  this.confirmClearVisible = false;
+                  this.deleteMode = false;
+                  this.refreshRecords();
+                  promptAction.showToast({ message: '已清空观看历史' });
+                })
+            }
+            .width('100%')
+          }
+          .width('42%')
+          .padding(20)
+          .backgroundColor(this.theme().dialogBg)
+          .borderRadius(12)
+          .border({ width: 1, color: '#33FFFFFF' })
+        }
+        .width('100%')
+        .height('100%')
       }
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(this.theme().pageBg)
   }
 }

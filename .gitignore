@@ -11,5 +11,7 @@ local.properties
 *.har
 *.log
 .worktrees/
+.clangd
+.clang-tidy
 
 build-profile.json5

@@ -57,6 +57,7 @@ struct Live {
 
   // Overlay drawer states (Android: fullscreen video + auto-hiding left channel drawer / bottom info / right settings drawer)
   @State showChannelDrawer: boolean = false;
+  @State showEpgPanel: boolean = false;
   @State showSettingsDrawer: boolean = false;
   @State showInfoBar: boolean = true;
   @State settingsTab: number = 0; // 0=Sources, 1=Scale, 2=Timeout, 3=Prefs, 4=LiveHistory
@@ -852,197 +853,243 @@ struct Live {
     return appearanceService.liveLabels();
   }
 
+  currentProgram(): EpgProgram | undefined {
+    return this.epgPrograms.find((p: EpgProgram) => p.isCurrent);
+  }
+
+  nextProgram(): EpgProgram | undefined {
+    const idx = this.epgPrograms.findIndex((p: EpgProgram) => p.isCurrent);
+    if (idx < 0 || idx + 1 >= this.epgPrograms.length) {
+      return undefined;
+    }
+    return this.epgPrograms[idx + 1];
+  }
+
+  formatLiveTimeMs(ms: number): string {
+    const totalSec = Math.max(0, Math.floor(ms / 1000));
+    const h = Math.floor(totalSec / 3600);
+    const m = Math.floor((totalSec % 3600) / 60);
+    const s = totalSec % 60;
+    const pad = (n: number): string => (n < 10 ? `0${n}` : `${n}`);
+    return `${pad(h)}:${pad(m)}:${pad(s)}`;
+  }
+
+  currentChannelNumLabel(): string {
+    const ch = this.getCurrentChannel();
+    if (ch === undefined) {
+      return `${this.selectedChannelIndex + 1}`;
+    }
+    return ch.channelNum > 0 ? `${ch.channelNum}` : `${this.selectedChannelIndex + 1}`;
+  }
+
   @Builder
   leftChannelDrawer() {
     Row() {
-      // Groups column
-      Column() {
-        Text(this.labels().groups)
-          .fontSize(14)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(this.theme().mutedText)
-          .margin({ bottom: 8 })
-        List() {
+      // Groups column (`mGroupGridView`, collapses to `mDivLeft` when EPG is expanded like Android `activity_live_play.xml`)
+      if (!this.showEpgPanel) {
+        List({ space: 6 }) {
           ForEach(this.groups, (group: LiveChannelGroup, index: number) => {
             ListItem() {
               Text(`${group.groupName}${group.groupPassword === undefined || group.groupPassword.length === 0 ? '' : ' 🔒'}`)
                 .width('100%')
                 .fontSize(13)
-                .fontColor(this.theme().text)
+                .fontWeight(index === this.selectedGroupIndex ? FontWeight.Bold : FontWeight.Normal)
+                .fontColor('#FFFFFF')
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .padding({ left: 10, right: 10, top: 8, bottom: 8 })
-                .margin({ bottom: 6 })
                 .borderRadius(8)
-                .backgroundColor(index === this.selectedGroupIndex ? this.theme().primary : this.theme().panelBg)
+                .backgroundColor(index === this.selectedGroupIndex ? this.theme().primary70 : '#803D3D3D')
+                .border(index === this.selectedGroupIndex ? { width: 1.5, color: '#FFFFFF' } : { width: 0 })
                 .onClick(() => this.selectGroup(index))
             }
           }, (group: LiveChannelGroup, idx: number) => `grp-${idx}-${group.groupName}`)
         }
-        .width('100%')
-        .layoutWeight(1)
-      }
-      .width(142)
-      .height('100%')
-      .padding(12)
-      .backgroundColor('#e009090b')
-
-      // Channels column
-      Column() {
-        Row() {
-          Text(this.labels().channels)
-            .fontSize(14)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(this.theme().mutedText)
-            .layoutWeight(1)
-          Text(`${this.getChannels(this.selectedGroupIndex).length}`)
+        .width(126)
+        .height('100%')
+        .padding(10)
+        .scrollBar(BarState.Off)
+      } else {
+        // Android `mDivLeft` handle to collapse EPG back to Groups
+        Column({ space: 6 }) {
+          Text('更\n多')
             .fontSize(12)
-            .fontColor(this.theme().primarySoft)
+            .fontWeight(FontWeight.Bold)
+            .fontColor('#FFFFFF')
+            .textAlign(TextAlign.Center)
+          Image($r('app.media.scrollviewleft'))
+            .width(14)
+            .height(14)
+            .fillColor('#FFFFFF')
+          Text('节\n目')
+            .fontSize(12)
+            .fontWeight(FontWeight.Bold)
+            .fontColor('#FFFFFF')
+            .textAlign(TextAlign.Center)
         }
-        .width('100%')
-        .margin({ bottom: 8 })
-
-        List() {
-          ForEach(this.getChannels(this.selectedGroupIndex), (channel: LiveChannelItem, index: number) => {
-            ListItem() {
-              Row() {
-                Text(this.channelNumber(channel, index))
-                  .fontSize(11)
-                  .fontColor(this.theme().primarySoft)
-                  .width(34)
-                Text(channel.channelName)
-                  .fontSize(13)
-                  .fontColor(this.theme().text)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  .layoutWeight(1)
-                if (channel.sourceUrls.length > 1) {
-                  Text(`${channel.sourceUrls.length}`)
-                    .fontSize(11)
-                    .fontColor(this.theme().mutedText)
-                }
-              }
-              .width('100%')
-              .padding({ left: 8, right: 8, top: 8, bottom: 8 })
-              .margin({ bottom: 6 })
-              .borderRadius(8)
-              .backgroundColor(index === this.selectedChannelIndex ? this.theme().primary : this.theme().panelBg)
-              .onClick(() => this.selectChannel(index))
-            }
-          }, (channel: LiveChannelItem, idx: number) => `ch-${this.selectedGroupIndex}-${idx}-${channel.channelName}`)
-        }
-        .width('100%')
-        .layoutWeight(1)
+        .width(28)
+        .padding({ top: 14, bottom: 14 })
+        .backgroundColor(this.theme().primary70)
+        .borderRadius(8)
+        .margin({ left: 6, right: 4 })
+        .alignSelf(ItemAlign.Center)
+        .onClick(() => {
+          this.showEpgPanel = false;
+        })
       }
-      .width(210)
-      .height('100%')
-      .padding(12)
-      .backgroundColor('#d9111116')
 
-      // 9-day EPG column
-      Column() {
-        Text('EPG')
-          .fontSize(14)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(this.theme().mutedText)
-          .width('100%')
-          .margin({ bottom: 6 })
-        Scroll() {
-          Row({ space: 6 }) {
-            ForEach(this.epgDateOptions, (opt: EpgDateOption) => {
-              Text(opt.label)
+      Row().width(1).height('100%').backgroundColor('#3D3D3D')
+
+      // Channels column (`mChannelGridView`)
+      List({ space: 6 }) {
+        ForEach(this.getChannels(this.selectedGroupIndex), (channel: LiveChannelItem, index: number) => {
+          ListItem() {
+            Row({ space: 6 }) {
+              Text(this.channelNumber(channel, index))
                 .fontSize(11)
-                .fontColor(this.theme().text)
-                .padding({ left: 8, right: 8, top: 4, bottom: 4 })
-                .backgroundColor(this.epgDateOffset === opt.offset ? this.theme().primary : this.theme().panelBg)
-                .borderRadius(6)
-                .onClick(() => this.loadCurrentEpg(opt.offset))
+                .fontColor(index === this.selectedChannelIndex ? '#FFFFFF' : this.theme().primarySoft)
+                .width(30)
+              Text(channel.channelName)
+                .fontSize(13)
+                .fontWeight(index === this.selectedChannelIndex ? FontWeight.Bold : FontWeight.Normal)
+                .fontColor('#FFFFFF')
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .layoutWeight(1)
+              if (channel.sourceUrls.length > 1) {
+                Text(`${channel.sourceUrls.length}`)
+                  .fontSize(10)
+                  .fontColor('#CCFFFFFF')
+              }
+            }
+            .width('100%')
+            .padding({ left: 8, right: 8, top: 8, bottom: 8 })
+            .borderRadius(8)
+            .backgroundColor(index === this.selectedChannelIndex ? this.theme().primary70 : '#803D3D3D')
+            .border(index === this.selectedChannelIndex ? { width: 1.5, color: '#FFFFFF' } : { width: 0 })
+            .onClick(() => this.selectChannel(index))
+          }
+        }, (channel: LiveChannelItem, idx: number) => `ch-${this.selectedGroupIndex}-${idx}-${channel.channelName}`)
+      }
+      .width(204)
+      .height('100%')
+      .padding(10)
+      .scrollBar(BarState.Off)
+
+      Row().width(1).height('100%').backgroundColor('#3D3D3D')
+
+      // Android `mDivRight` handle to expand 9-day EPG OR expanded `mGroupEPG`
+      if (!this.showEpgPanel) {
+        Column({ space: 6 }) {
+          Text('节\n目')
+            .fontSize(12)
+            .fontWeight(FontWeight.Bold)
+            .fontColor('#FFFFFF')
+            .textAlign(TextAlign.Center)
+          Image($r('app.media.scrollviewright'))
+            .width(14)
+            .height(14)
+            .fillColor('#FFFFFF')
+          Text('信\n息')
+            .fontSize(12)
+            .fontWeight(FontWeight.Bold)
+            .fontColor('#FFFFFF')
+            .textAlign(TextAlign.Center)
+        }
+        .width(28)
+        .padding({ top: 14, bottom: 14 })
+        .backgroundColor(this.theme().primary70)
+        .borderRadius(8)
+        .margin({ left: 4, right: 6 })
+        .alignSelf(ItemAlign.Center)
+        .onClick(() => {
+          this.showEpgPanel = true;
+        })
+      } else {
+        // Android `mGroupEPG`: Date column (`mEpgDateGridView`) + Program list (`mEpgInfoGridView`)
+        Row() {
+          List({ space: 6 }) {
+            ForEach(this.epgDateOptions, (opt: EpgDateOption) => {
+              ListItem() {
+                Text(opt.label)
+                  .width('100%')
+                  .fontSize(11)
+                  .fontColor('#FFFFFF')
+                  .textAlign(TextAlign.Center)
+                  .padding({ left: 4, right: 4, top: 8, bottom: 8 })
+                  .borderRadius(6)
+                  .backgroundColor(this.epgDateOffset === opt.offset ? this.theme().primary70 : '#803D3D3D')
+                  .border(this.epgDateOffset === opt.offset ? { width: 1, color: '#FFFFFF' } : { width: 0 })
+                  .onClick(() => this.loadCurrentEpg(opt.offset))
+              }
             }, (opt: EpgDateOption) => `${opt.offset}`)
           }
-        }
-        .scrollable(ScrollDirection.Horizontal)
-        .scrollBar(BarState.Off)
-        .width('100%')
-        .height(28)
-        .margin({ bottom: 6 })
+          .width(74)
+          .height('100%')
+          .padding({ left: 8, right: 6, top: 10, bottom: 10 })
+          .scrollBar(BarState.Off)
 
-        if (this.epgLoading) {
-          LoadingProgress().width(24).height(24).color(this.theme().primary).margin({ top: 18 })
-        } else if (this.epgPrograms.length === 0) {
-          Text(this.epgStatus).fontSize(12).fontColor(this.theme().mutedText).margin({ top: 12 })
-        } else {
-          List() {
-            ForEach(this.epgPrograms, (program: EpgProgram) => {
-              ListItem() {
-                Row() {
-                  Text(program.start)
-                    .fontSize(11)
-                    .fontColor(program.isCurrent ? '#fbbf24' : this.theme().mutedText)
-                    .width(42)
-                  Text(program.title)
-                    .fontSize(12)
-                    .fontColor(program.isCurrent ? '#fbbf24' : this.theme().text)
-                    .maxLines(1)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                    .layoutWeight(1)
-                  if (this.epgProgramBadge(program).length > 0) {
-                    Text(this.epgProgramBadge(program))
-                      .fontSize(10)
-                      .fontColor(program.isFuture ? '#94a3b8' : '#86efac')
-                      .margin({ left: 4 })
+          Column() {
+            if (this.epgLoading) {
+              LoadingProgress().width(24).height(24).color(this.theme().primary).margin({ top: 24 })
+            } else if (this.epgPrograms.length === 0) {
+              Text(this.epgStatus.length > 0 ? this.epgStatus : '暂无节目信息…')
+                .fontSize(12)
+                .fontColor('#CCFFFFFF')
+                .margin({ top: 24 })
+            } else {
+              List({ space: 6 }) {
+                ForEach(this.epgPrograms, (program: EpgProgram) => {
+                  ListItem() {
+                    Row({ space: 6 }) {
+                      Text(program.start)
+                        .fontSize(11)
+                        .fontColor(program.isCurrent ? '#FBBF24' : '#B3FFFFFF')
+                        .width(38)
+                      Text(program.title)
+                        .fontSize(12)
+                        .fontColor(program.isCurrent ? '#FBBF24' : '#FFFFFF')
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        .layoutWeight(1)
+                      if (this.epgProgramBadge(program).length > 0) {
+                        Text(this.epgProgramBadge(program))
+                          .fontSize(10)
+                          .fontColor(program.isFuture ? '#94A3B8' : '#86EFAC')
+                      }
+                    }
+                    .width('100%')
+                    .padding({ left: 8, right: 8, top: 7, bottom: 7 })
+                    .borderRadius(6)
+                    .backgroundColor(this.epgProgramBackground(program))
+                    .onClick(() => this.playEpgProgram(program))
                   }
-                }
-                .width('100%')
-                .padding({ left: 8, right: 8, top: 6, bottom: 6 })
-                .margin({ bottom: 5 })
-                .borderRadius(6)
-                .backgroundColor(this.epgProgramBackground(program))
-                .onClick(() => this.playEpgProgram(program))
+                }, (program: EpgProgram) => `${this.epgDateText}-${program.index}`)
               }
-            }, (program: EpgProgram) => `${this.epgDateText}-${program.index}`)
+              .width('100%')
+              .height('100%')
+              .scrollBar(BarState.Off)
+            }
           }
-          .width('100%')
-          .layoutWeight(1)
+          .width(214)
+          .height('100%')
+          .padding({ left: 4, right: 10, top: 10, bottom: 10 })
         }
+        .height('100%')
       }
-      .width(236)
-      .height('100%')
-      .padding(12)
-      .backgroundColor('#cc14141a')
     }
-    .height('100%')
+    .height('94%')
+    .backgroundColor('#E60E0E0E')
+    .borderRadius(12)
+    .border({ width: 1, color: '#33FFFFFF' })
     .alignItems(VerticalAlign.Top)
-    .position({ x: 0, y: 0 })
+    .position({ x: 12, y: '3%' })
   }
 
   @Builder
   rightSettingsDrawer() {
+    // Android `tvRightSettingLayout`: left = Setting Items (`mSettingItemView`), right = Setting Groups (`mSettingGroupView`)
     Row() {
-      // Setting group tabs (Android 7 groups condensed cleanly)
-      Column({ space: 6 }) {
-        ForEach(['线路选择', '画面比例', '超时换源', '偏好设置', '直播地址', '退出直播'], (label: string, idx: number) => {
-          Text(label)
-            .width('100%')
-            .fontSize(13)
-            .fontColor(this.theme().text)
-            .padding({ left: 10, right: 10, top: 9, bottom: 9 })
-            .borderRadius(8)
-            .backgroundColor(this.settingsTab === idx ? this.theme().primary : this.theme().panelBg)
-            .onClick(() => {
-              if (idx === 5) {
-                router.back();
-              } else {
-                this.settingsTab = idx;
-              }
-            })
-        }, (label: string) => label)
-      }
-      .width(108)
-      .height('100%')
-      .padding(12)
-      .backgroundColor('#d9111116')
-
-      // Setting items column
       Scroll() {
         Column({ space: 8 }) {
           if (this.settingsTab === 0) {
@@ -1050,10 +1097,12 @@ struct Live {
               Text(this.getCurrentSourceLabel(idx))
                 .width('100%')
                 .fontSize(13)
-                .fontColor(this.theme().text)
-                .padding({ left: 12, right: 12, top: 9, bottom: 9 })
+                .fontColor('#FFFFFF')
+                .textAlign(TextAlign.Center)
+                .padding({ left: 10, right: 10, top: 9, bottom: 9 })
                 .borderRadius(8)
-                .backgroundColor(idx === this.selectedSourceIndex ? this.theme().primary : this.theme().fieldBg)
+                .backgroundColor(idx === this.selectedSourceIndex ? this.theme().primary70 : '#803D3D3D')
+                .border(idx === this.selectedSourceIndex ? { width: 1.5, color: '#FFFFFF' } : { width: 0 })
                 .onClick(() => this.selectSource(idx))
             }, (_url: string, idx: number) => `src-${idx}`)
           } else if (this.settingsTab === 1) {
@@ -1061,10 +1110,12 @@ struct Live {
               Text(name)
                 .width('100%')
                 .fontSize(13)
-                .fontColor(this.theme().text)
-                .padding({ left: 12, right: 12, top: 9, bottom: 9 })
+                .fontColor('#FFFFFF')
+                .textAlign(TextAlign.Center)
+                .padding({ left: 10, right: 10, top: 9, bottom: 9 })
                 .borderRadius(8)
-                .backgroundColor(this.scaleMode === idx ? this.theme().primary : this.theme().fieldBg)
+                .backgroundColor(this.scaleMode === idx ? this.theme().primary70 : '#803D3D3D')
+                .border(this.scaleMode === idx ? { width: 1.5, color: '#FFFFFF' } : { width: 0 })
                 .onClick(async () => {
                   this.scaleMode = idx;
                   this.session.setScale(idx);
@@ -1076,10 +1127,12 @@ struct Live {
               Text(opt)
                 .width('100%')
                 .fontSize(13)
-                .fontColor(this.theme().text)
-                .padding({ left: 12, right: 12, top: 9, bottom: 9 })
+                .fontColor('#FFFFFF')
+                .textAlign(TextAlign.Center)
+                .padding({ left: 10, right: 10, top: 9, bottom: 9 })
                 .borderRadius(8)
-                .backgroundColor(this.liveConnectTimeout === idx ? this.theme().primary : this.theme().fieldBg)
+                .backgroundColor(this.liveConnectTimeout === idx ? this.theme().primary70 : '#803D3D3D')
+                .border(this.liveConnectTimeout === idx ? { width: 1.5, color: '#FFFFFF' } : { width: 0 })
                 .onClick(async () => {
                   this.liveConnectTimeout = idx;
                   await settingsStore.put(HawkConfig.LIVE_CONNECT_TIMEOUT, idx);
@@ -1087,51 +1140,51 @@ struct Live {
             }, (opt: string) => opt)
           } else if (this.settingsTab === 3) {
             Text(`${this.labels().reverseTogglePrefix}${this.liveChannelReverse ? this.labels().toggleOn : this.labels().toggleOff}`)
-              .width('100%').fontSize(13).fontColor(this.theme().text)
-              .padding({ left: 12, right: 12, top: 9, bottom: 9 }).borderRadius(8)
-              .backgroundColor(this.liveChannelReverse ? this.theme().primary : this.theme().fieldBg)
+              .width('100%').fontSize(12.5).fontColor('#FFFFFF')
+              .padding({ left: 10, right: 10, top: 9, bottom: 9 }).borderRadius(8)
+              .backgroundColor(this.liveChannelReverse ? this.theme().primary70 : '#803D3D3D')
               .onClick(async () => {
                 this.liveChannelReverse = !this.liveChannelReverse;
                 await settingsStore.put(HawkConfig.LIVE_CHANNEL_REVERSE, this.liveChannelReverse);
               })
             Text(`${this.labels().crossGroupTogglePrefix}${this.liveCrossGroup ? this.labels().toggleOn : this.labels().toggleOff}`)
-              .width('100%').fontSize(13).fontColor(this.theme().text)
-              .padding({ left: 12, right: 12, top: 9, bottom: 9 }).borderRadius(8)
-              .backgroundColor(this.liveCrossGroup ? this.theme().primary : this.theme().fieldBg)
+              .width('100%').fontSize(12.5).fontColor('#FFFFFF')
+              .padding({ left: 10, right: 10, top: 9, bottom: 9 }).borderRadius(8)
+              .backgroundColor(this.liveCrossGroup ? this.theme().primary70 : '#803D3D3D')
               .onClick(async () => {
                 this.liveCrossGroup = !this.liveCrossGroup;
                 await settingsStore.put(HawkConfig.LIVE_CROSS_GROUP, this.liveCrossGroup);
               })
             Text(`显示时间：${this.liveShowTime ? '开' : '关'}`)
-              .width('100%').fontSize(13).fontColor(this.theme().text)
-              .padding({ left: 12, right: 12, top: 9, bottom: 9 }).borderRadius(8)
-              .backgroundColor(this.liveShowTime ? this.theme().primary : this.theme().fieldBg)
+              .width('100%').fontSize(12.5).fontColor('#FFFFFF')
+              .padding({ left: 10, right: 10, top: 9, bottom: 9 }).borderRadius(8)
+              .backgroundColor(this.liveShowTime ? this.theme().primary70 : '#803D3D3D')
               .onClick(async () => {
                 this.liveShowTime = !this.liveShowTime;
                 await settingsStore.put(HawkConfig.LIVE_SHOW_TIME, this.liveShowTime);
               })
             Text(`跳过密码：${this.liveSkipPassword ? '开' : '关'}`)
-              .width('100%').fontSize(13).fontColor(this.theme().text)
-              .padding({ left: 12, right: 12, top: 9, bottom: 9 }).borderRadius(8)
-              .backgroundColor(this.liveSkipPassword ? this.theme().primary : this.theme().fieldBg)
+              .width('100%').fontSize(12.5).fontColor('#FFFFFF')
+              .padding({ left: 10, right: 10, top: 9, bottom: 9 }).borderRadius(8)
+              .backgroundColor(this.liveSkipPassword ? this.theme().primary70 : '#803D3D3D')
               .onClick(async () => {
                 this.liveSkipPassword = !this.liveSkipPassword;
                 await settingsStore.put(HawkConfig.LIVE_SKIP_PASSWORD, this.liveSkipPassword);
               })
           } else if (this.settingsTab === 4) {
             if (this.liveHistory.length === 0) {
-              Text('暂无历史直播地址').fontSize(12).fontColor(this.theme().mutedText)
+              Text('暂无历史直播地址').fontSize(12).fontColor('#B3FFFFFF')
             } else {
               ForEach(this.liveHistory, (url: string) => {
                 Text(url)
                   .width('100%')
-                  .fontSize(12)
-                  .fontColor(this.theme().text)
+                  .fontSize(11.5)
+                  .fontColor('#FFFFFF')
                   .maxLines(2)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+                  .padding({ left: 8, right: 8, top: 8, bottom: 8 })
                   .borderRadius(8)
-                  .backgroundColor(url === this.liveUrl ? this.theme().primary : this.theme().fieldBg)
+                  .backgroundColor(url === this.liveUrl ? this.theme().primary70 : '#803D3D3D')
                   .onClick(() => this.switchLiveSubscriptionUrl(url))
               }, (url: string) => url)
             }
@@ -1139,13 +1192,45 @@ struct Live {
         }
         .width('100%')
       }
-      .width(210)
+      .width(194)
       .height('100%')
-      .padding(12)
-      .backgroundColor('#e009090b')
+      .padding(10)
+      .scrollBar(BarState.Off)
+
+      Row().width(1).height('100%').backgroundColor('#3D3D3D')
+
+      // Setting group tabs (`mSettingGroupView`)
+      Column({ space: 6 }) {
+        ForEach(['线路选择', '画面比例', '超时换源', '偏好设置', '直播地址', '退出直播'], (label: string, idx: number) => {
+          Text(label)
+            .width('100%')
+            .fontSize(13)
+            .fontWeight(this.settingsTab === idx ? FontWeight.Bold : FontWeight.Normal)
+            .fontColor('#FFFFFF')
+            .textAlign(TextAlign.Center)
+            .padding({ left: 8, right: 8, top: 9, bottom: 9 })
+            .borderRadius(8)
+            .backgroundColor(this.settingsTab === idx ? this.theme().primary70 : '#803D3D3D')
+            .border(this.settingsTab === idx ? { width: 1.5, color: '#FFFFFF' } : { width: 0 })
+            .onClick(() => {
+              if (idx === 5) {
+                router.back();
+              } else {
+                this.settingsTab = idx;
+              }
+            })
+        }, (label: string) => label)
+      }
+      .width(104)
+      .height('100%')
+      .padding(10)
+      .justifyContent(FlexAlign.Center)
     }
-    .height('100%')
-    .position({ x: Math.max(0, this.viewWidth - 318), y: 0 })
+    .height('94%')
+    .backgroundColor('#E60E0E0E')
+    .borderRadius(12)
+    .border({ width: 1, color: '#33FFFFFF' })
+    .position({ x: Math.max(12, this.viewWidth - 312), y: '3%' })
   }
 
   build() {
@@ -1158,39 +1243,41 @@ struct Live {
       .height('100%')
       .backgroundColor(Color.Black)
 
-      // Top-right persistent Clock / Channel-number OSD
-      Row({ space: 12 }) {
-        if (this.channelNumberInput.length > 0) {
-          Text(this.channelNumberInput)
-            .fontSize(28)
-            .fontWeight(FontWeight.Bold)
-            .fontColor('#fbbf24')
-            .padding({ left: 14, right: 14, top: 4, bottom: 4 })
-            .backgroundColor('#88000000')
-            .borderRadius(8)
-        }
+      // Top-right persistent Clock (`tvTime`) / Channel-number OSD (`tv_selected_channel`)
+      Column({ space: 4 }) {
         if (this.liveShowTime && this.clockText.length > 0) {
           Text(this.clockText)
             .fontSize(16)
-            .fontWeight(FontWeight.Medium)
-            .fontColor('#ffffff')
-            .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+            .fontWeight(FontWeight.Bold)
+            .fontColor('#FFFFFF')
+            .padding({ left: 8, right: 8, top: 2, bottom: 2 })
+            .backgroundColor('#55000000')
+            .borderRadius(6)
+        }
+        if (this.channelNumberInput.length > 0) {
+          Text(this.channelNumberInput)
+            .fontSize(48)
+            .fontWeight(FontWeight.Bold)
+            .fontColor('#FFFFFF')
+            .padding({ left: 14, right: 14, top: 2, bottom: 2 })
             .backgroundColor('#66000000')
-            .borderRadius(8)
+            .borderRadius(10)
         }
       }
-      .position({ x: '78%', y: 14 })
+      .alignItems(HorizontalAlign.End)
+      .position({ x: Math.max(0, this.viewWidth - 150), y: 12 })
+      .width(136)
       .hitTestBehavior(HitTestMode.None)
 
       if (this.playUrl.length === 0) {
         Column() {
           Text(this.loading ? this.labels().loadingChannels : this.labels().noLiveUrl)
-            .fontSize(24)
+            .fontSize(22)
             .fontWeight(FontWeight.Bold)
-            .fontColor(this.theme().text)
+            .fontColor('#FFFFFF')
           Text(this.errorText.length > 0 ? this.errorText : this.labels().liveUrlHint)
-            .fontSize(14)
-            .fontColor(this.errorText.length > 0 ? '#fca5a5' : this.theme().mutedText)
+            .fontSize(13)
+            .fontColor(this.errorText.length > 0 ? '#FCA5A5' : '#CCFFFFFF')
             .margin({ top: 10 })
         }
         .width('100%')
@@ -1200,101 +1287,221 @@ struct Live {
         .hitTestBehavior(HitTestMode.None)
       }
 
-      // Auto-hiding Bottom Info Bar (Android `mChannelInfoLayout`)
+      // Android `tvBackButton` (right-center circular back button when info overlay is active)
       if (this.showInfoBar && !this.showChannelDrawer && !this.showSettingsDrawer) {
-        Column() {
-          Row() {
-            Text(this.labels().back)
-              .fontSize(16)
-              .fontColor(this.theme().text)
-              .onClick(() => router.back())
-            if (this.currentLogoUrl.length > 0) {
-              Image(this.currentLogoUrl)
-                .width(42)
-                .height(42)
-                .objectFit(ImageFit.Contain)
-                .margin({ left: 14 })
-            }
-            Column() {
-              Row({ space: 8 }) {
-                Text(this.channelName.length > 0 ? this.channelName : this.labels().defaultTitle)
-                  .fontSize(20)
-                  .fontWeight(FontWeight.Bold)
-                  .fontColor(this.theme().text)
+        Row() {
+          Image($r('app.media.v_back'))
+            .width(22)
+            .height(22)
+            .fillColor('#FFFFFF')
+        }
+        .width(44)
+        .height(44)
+        .justifyContent(FlexAlign.Center)
+        .backgroundColor('#80000000')
+        .borderRadius(22)
+        .border({ width: 1, color: '#44FFFFFF' })
+        .position({ x: Math.max(0, this.viewWidth - 68), y: '44%' })
+        .onClick(() => router.back())
+      }
+
+      // Auto-hiding Bottom EPG Info Bar (`tvBottomLayout` / `shape_live_bg_bottom`)
+      if (this.showInfoBar && !this.showChannelDrawer && !this.showSettingsDrawer) {
+        Row({ space: 18 }) {
+          // Left: Channel Logo (`tv_logo` with `img_logo_placeholder.svg` fallback)
+          if (this.currentLogoUrl.length > 0) {
+            Image(this.currentLogoUrl)
+              .width(96)
+              .height(64)
+              .objectFit(ImageFit.Contain)
+              .alt($r('app.media.img_logo_placeholder'))
+          } else {
+            Image($r('app.media.img_logo_placeholder'))
+              .width(72)
+              .height(54)
+              .objectFit(ImageFit.Contain)
+              .opacity(0.85)
+          }
+
+          // Right: 3 Android Info Rows (`ll_line1`, `ll_line2`, `ll_line3`) + optional `ll_seekbar`
+          Column({ space: 6 }) {
+            // Line 1: [4vp theme bar | Current Program Time | Bold Current Program Name | Clock]
+            Row({ space: 10 }) {
+              Row()
+                .width(4)
+                .height(22)
+                .backgroundColor(this.theme().primary)
+                .borderRadius(2)
+
+              if (this.currentProgram() !== undefined) {
+                Text(`${this.currentProgram()!.start} - ${this.currentProgram()!.end}`)
+                  .fontSize(17)
+                  .fontColor('#FFFFFF')
                   .maxLines(1)
-                Text(`${this.sourceName} (${this.selectedSourceIndex + 1}/${Math.max(1, this.getCurrentSourceUrls().length)})`)
-                  .fontSize(12)
-                  .fontColor(this.theme().primarySoft)
-                if (this.videoWidth > 0 && this.videoHeight > 0) {
-                  Text(`${this.videoWidth}×${this.videoHeight}`)
-                    .fontSize(11)
-                    .fontColor(this.theme().mutedText)
-                }
               }
-              Text(this.currentAndNextEpgSummary().length > 0 ? this.currentAndNextEpgSummary() : this.statusText)
-                .fontSize(12)
-                .fontColor(this.errorText.length > 0 ? '#fca5a5' : this.theme().mutedText)
+
+              Text(this.currentProgram() !== undefined
+                ? this.currentProgram()!.title
+                : (this.channelName.length > 0 ? this.channelName : this.labels().defaultTitle))
+                .fontSize(19)
+                .fontWeight(FontWeight.Bold)
+                .fontColor('#FFFFFF')
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .margin({ top: 3 })
+                .layoutWeight(1)
+
+              if (this.clockText.length > 0) {
+                Text(this.clockText)
+                  .fontSize(19)
+                  .fontColor('#FFFFFF')
+              }
             }
-            .alignItems(HorizontalAlign.Start)
-            .layoutWeight(1)
-            .margin({ left: 14 })
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
 
-            Button(this.labels().channels)
-              .height(34)
-              .fontSize(12)
-              .backgroundColor(this.theme().panelBg)
-              .fontColor(this.theme().text)
-              .onClick(() => {
-                this.showChannelDrawer = true;
-                this.showSettingsDrawer = false;
-              })
-            Button(this.labels().switchSource)
-              .height(34)
-              .fontSize(12)
-              .margin({ left: 8 })
-              .backgroundColor(this.theme().panelBg)
-              .fontColor(this.theme().text)
-              .enabled(this.getCurrentSourceUrls().length > 1)
-              .onClick(() => this.switchSource(1))
-            Button(this.localeSelect === 1 ? 'Settings' : '设置')
-              .height(34)
-              .fontSize(12)
-              .margin({ left: 8 })
-              .backgroundColor(this.theme().primary)
-              .fontColor('#ffffff')
-              .onClick(() => {
-                this.showSettingsDrawer = true;
-                this.showChannelDrawer = false;
-              })
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Center)
+            // Line 2: Dark rounded pills (`channel_num_bg` `#66000000`) + quick touch buttons
+            Row({ space: 8 }) {
+              Text(this.currentChannelNumLabel())
+                .fontSize(12)
+                .fontWeight(FontWeight.Bold)
+                .fontColor('#FFFFFF')
+                .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+                .backgroundColor('#66000000')
+                .borderRadius(6)
 
-          // VOD-in-Live SeekBar (shown automatically if duration > 0, e.g. time-shift playback)
-          if (this.durationMs > 0) {
-            Slider({
-              value: this.currentTimeMs,
-              min: 0,
-              max: this.durationMs,
-              step: 1000
-            })
+              Text(this.channelName.length > 0 ? this.channelName : this.labels().defaultTitle)
+                .fontSize(12)
+                .fontWeight(FontWeight.Bold)
+                .fontColor('#FFFFFF')
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+                .backgroundColor('#66000000')
+                .borderRadius(6)
+
+              if (this.videoWidth > 0 && this.videoHeight > 0) {
+                Text(`${this.videoWidth} × ${this.videoHeight}`)
+                  .fontSize(12)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor('#FFFFFF')
+                  .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+                  .backgroundColor('#66000000')
+                  .borderRadius(6)
+              }
+
+              Text(`源 ${this.selectedSourceIndex + 1}/${Math.max(1, this.getCurrentSourceUrls().length)}`)
+                .fontSize(12)
+                .fontWeight(FontWeight.Bold)
+                .fontColor('#FFFFFF')
+                .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+                .backgroundColor('#66000000')
+                .borderRadius(6)
+
+              Blank()
+
+              Text(this.labels().channels)
+                .fontSize(12)
+                .fontColor('#FFFFFF')
+                .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+                .backgroundColor('#803D3D3D')
+                .borderRadius(6)
+                .onClick(() => {
+                  this.showChannelDrawer = true;
+                  this.showSettingsDrawer = false;
+                })
+
+              if (this.getCurrentSourceUrls().length > 1) {
+                Text(this.labels().switchSource)
+                  .fontSize(12)
+                  .fontColor('#FFFFFF')
+                  .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+                  .backgroundColor('#803D3D3D')
+                  .borderRadius(6)
+                  .onClick(() => this.switchSource(1))
+              }
+
+              Text(this.localeSelect === 1 ? 'Settings' : '设置')
+                .fontSize(12)
+                .fontColor('#FFFFFF')
+                .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+                .backgroundColor(this.theme().primary70)
+                .borderRadius(6)
+                .onClick(() => {
+                  this.showSettingsDrawer = true;
+                  this.showChannelDrawer = false;
+                })
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+
+            // Line 3: Next Program (`ll_line3`) or error/status fallback
+            Row({ space: 12 }) {
+              if (this.errorText.length > 0) {
+                Text(this.errorText)
+                  .fontSize(13)
+                  .fontColor('#FCA5A5')
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+              } else if (this.nextProgram() !== undefined) {
+                Text(`${this.nextProgram()!.start} - ${this.nextProgram()!.end}`)
+                  .fontSize(13)
+                  .fontColor('#DDFFFFFF')
+                Text(this.nextProgram()!.title)
+                  .fontSize(13)
+                  .fontColor('#DDFFFFFF')
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .layoutWeight(1)
+              } else {
+                Text(this.statusText.length > 0 ? this.statusText : '暂无下期节目信息')
+                  .fontSize(13)
+                  .fontColor('#B3FFFFFF')
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+              }
+            }
+            .width('100%')
+
+            // Line 4 (`ll_seekbar`): Time-shift / VOD-in-Live SeekBar
+            if (this.durationMs > 0) {
+              Row({ space: 10 }) {
+                Text(this.formatLiveTimeMs(this.currentTimeMs))
+                  .fontSize(12)
+                  .fontColor('#FFFFFF')
+                Slider({
+                  value: this.currentTimeMs,
+                  min: 0,
+                  max: this.durationMs,
+                  step: 1000
+                })
+                  .layoutWeight(1)
+                  .trackThickness(3)
+                  .selectedColor(this.theme().primary)
+                  .trackColor('#55FFFFFF')
+                  .onChange((val: number, mode: SliderChangeMode) => {
+                    this.currentTimeMs = val;
+                    if (mode === SliderChangeMode.End || mode === SliderChangeMode.Click) {
+                      this.session.seek(val);
+                    }
+                  })
+                Text(this.formatLiveTimeMs(this.durationMs))
+                  .fontSize(12)
+                  .fontColor('#FFFFFF')
+              }
               .width('100%')
-              .margin({ top: 6 })
-              .selectedColor(this.theme().primary)
-              .onChange((val: number, mode: SliderChangeMode) => {
-                this.currentTimeMs = val;
-                if (mode === SliderChangeMode.End || mode === SliderChangeMode.Click) {
-                  this.session.seek(val);
-                }
-              })
+              .alignItems(VerticalAlign.Center)
+            }
           }
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.Start)
         }
         .width('100%')
-        .padding({ left: 24, right: 24, top: 12, bottom: 14 })
-        .backgroundColor('#b3000000')
+        .padding({ left: 26, right: 26, top: 20, bottom: 16 })
+        .alignItems(VerticalAlign.Center)
+        .linearGradient({
+          direction: GradientDirection.Bottom,
+          colors: [['#00000000', 0.0], ['#CC000000', 0.55], ['#E6000000', 1.0]]
+        })
       }
 
       if (this.showChannelDrawer) {

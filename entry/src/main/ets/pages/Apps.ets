@@ -1,23 +1,31 @@
 import router from '@ohos.router';
 import common from '@ohos.app.ability.common';
+import promptAction from '@ohos.promptAction';
+import { HawkConfig } from '../constants/HawkConfig';
 import { AppLaunchItem } from '../models/TvBoxModels';
+import { AppBackdrop } from '../components/common/AppBackdrop';
 import { appDataStore } from '../services/AppDataStore';
 import { AppQueryResult, appLaunchService } from '../services/AppLaunchService';
 import { appearanceService, AppsLabels, ThemePalette } from '../services/AppearanceService';
 import { settingsStore } from '../services/SettingsStore';
-import { HawkConfig } from '../constants/HawkConfig';
 
+/**
+ * 1:1 Android `AppsActivity` (`activity_apps.xml` + `item_apps.xml`):
+ * - Full-bleed `AppBackdrop`
+ * - Top bar: `[Back] [4vp theme bar | "应用"] ... [Delete tip | Add(+) | Trash]`
+ * - Full-width 5-column App Icon Grid with glass cards, long-press delete mode, and Add App modal
+ */
 @Entry
 @Component
 struct Apps {
   @State apps: AppLaunchItem[] = [];
   @State deleteMode: boolean = false;
+  @State addModalVisible: boolean = false;
   @State editingId: number = 0;
   @State appName: string = '';
   @State bundleName: string = '';
   @State abilityName: string = '';
   @State moduleName: string = '';
-  @State statusText: string = '';
   @State themeSelect: number = 0;
 
   aboutToAppear(): void {
@@ -25,6 +33,10 @@ struct Apps {
   }
 
   onBackPress(): boolean {
+    if (this.addModalVisible) {
+      this.addModalVisible = false;
+      return true;
+    }
     if (this.deleteMode) {
       this.deleteMode = false;
       return true;
@@ -36,82 +48,11 @@ struct Apps {
     await settingsStore.init(getContext(this));
     await appearanceService.init();
     this.themeSelect = await settingsStore.get<number>(HawkConfig.THEME_SELECT, 0);
-    this.statusText = this.labels().initialStatus;
     this.refreshApps();
   }
 
   refreshApps(): void {
     this.apps = appDataStore.getAll();
-  }
-
-  resetForm(): void {
-    this.editingId = 0;
-    this.appName = '';
-    this.bundleName = '';
-    this.abilityName = '';
-    this.moduleName = '';
-  }
-
-  editApp(item: AppLaunchItem): void {
-    this.deleteMode = false;
-    this.editingId = item.id;
-    this.appName = item.name;
-    this.bundleName = item.bundleName;
-    this.abilityName = item.abilityName;
-    this.moduleName = item.moduleName;
-    this.statusText = `${this.labels().editingPrefix}${item.name}`;
-  }
-
-  saveManual(): void {
-    const item = appLaunchService.createManualItem(this.appName, this.bundleName, this.abilityName, this.moduleName);
-    if (item.bundleName.length === 0) {
-      this.statusText = this.labels().bundleEmpty;
-      return;
-    }
-    item.id = this.editingId;
-    const saved = appDataStore.save(item);
-    this.statusText = `${this.labels().savedPrefix}${saved.name}`;
-    this.resetForm();
-    this.refreshApps();
-  }
-
-  async queryAndSave(): Promise<void> {
-    const result: AppQueryResult = await appLaunchService.queryBundle(this.bundleName, this.abilityName);
-    this.statusText = result.message;
-    if (result.item === undefined) {
-      return;
-    }
-    result.item.id = this.editingId;
-    if (this.appName.trim().length > 0) {
-      result.item.name = this.appName.trim();
-      result.item.iconText = result.item.name.substring(0, 1).toUpperCase();
-    }
-    if (this.moduleName.trim().length > 0) {
-      result.item.moduleName = this.moduleName.trim();
-    }
-    const saved = appDataStore.save(result.item);
-    this.statusText = `${result.message}${this.labels().querySavedPrefix}${saved.name}`;
-    this.resetForm();
-    this.refreshApps();
-  }
-
-  removeApp(item: AppLaunchItem): void {
-    appDataStore.delete(item.id);
-    this.refreshApps();
-    this.statusText = appLaunchService.uninstallHint(item);
-  }
-
-  async launchApp(item: AppLaunchItem): Promise<void> {
-    const context = getContext(this) as common.UIAbilityContext;
-    this.statusText = await appLaunchService.launch(context, item);
-  }
-
-  async onAppClicked(item: AppLaunchItem): Promise<void> {
-    if (this.deleteMode) {
-      this.removeApp(item);
-      return;
-    }
-    await this.launchApp(item);
   }
 
   theme(): ThemePalette {
@@ -122,198 +63,181 @@ struct Apps {
     return appearanceService.appsLabels();
   }
 
-  @Builder
-  appCard(item: AppLaunchItem) {
-    Column() {
-      Row() {
-        Text(item.iconText)
-          .fontSize(24)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(this.theme().text)
-          .width(54)
-          .height(54)
-          .textAlign(TextAlign.Center)
-          .backgroundColor(this.deleteMode ? '#991b1b' : this.theme().primary)
-          .borderRadius(16)
-        Column() {
-          Text(item.name)
-            .fontSize(20)
-            .fontColor(this.theme().text)
-            .fontWeight(FontWeight.Medium)
-            .maxLines(1)
-          Text(item.bundleName)
-            .fontSize(13)
-            .fontColor(this.theme().mutedText)
-            .margin({ top: 4 })
-            .maxLines(1)
-          Text(item.abilityName.length > 0 ? item.abilityName : this.labels().abilityMissing)
-            .fontSize(12)
-            .fontColor(this.theme().subtleText)
-            .margin({ top: 4 })
-            .maxLines(1)
-        }.layoutWeight(1).margin({ left: 14 }).alignItems(HorizontalAlign.Start)
-        if (this.deleteMode) {
-          Text(this.labels().remove)
-            .fontSize(14)
-            .fontColor('#fecaca')
-            .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-            .backgroundColor('#7f1d1d')
-            .borderRadius(10)
-        } else {
-          Button(this.labels().edit)
-            .height(36)
-            .fontSize(14)
-            .onClick(() => {
-              this.editApp(item);
-            })
-        }
-      }.width('100%').alignItems(VerticalAlign.Center)
-      if (item.systemApp) {
-        Text(this.labels().systemApp)
-          .fontSize(12)
-          .fontColor('#fbbf24')
-          .alignSelf(ItemAlign.Start)
-          .margin({ top: 10 })
-      }
+  openAddModal(): void {
+    this.editingId = 0;
+    this.appName = '';
+    this.bundleName = '';
+    this.abilityName = '';
+    this.moduleName = '';
+    this.addModalVisible = true;
+  }
+
+  saveManual(): void {
+    const item = appLaunchService.createManualItem(this.appName, this.bundleName, this.abilityName, this.moduleName);
+    if (item.bundleName.length === 0) {
+      promptAction.showToast({ message: '请输入应用包名 (bundleName)' });
+      return;
     }
-    .width('100%')
-    .padding(18)
-    .backgroundColor(this.theme().fieldBg)
-    .borderRadius(16)
-    .border({ width: 1, color: this.deleteMode ? '#ef4444' : this.theme().panelBg })
-    .onClick(() => this.onAppClicked(item))
-    .gesture(
-      LongPressGesture()
-        .onAction(() => {
-          this.deleteMode = !this.deleteMode;
-        })
-    )
+    item.id = this.editingId;
+    appDataStore.save(item);
+    this.addModalVisible = false;
+    this.refreshApps();
+    promptAction.showToast({ message: `已添加 ${item.name}` });
+  }
+
+  async queryAndSave(): Promise<void> {
+    const result: AppQueryResult = await appLaunchService.queryBundle(this.bundleName, this.abilityName);
+    if (result.item === undefined) {
+      promptAction.showToast({ message: result.message });
+      return;
+    }
+    result.item.id = this.editingId;
+    if (this.appName.trim().length > 0) {
+      result.item.name = this.appName.trim();
+      result.item.iconText = result.item.name.substring(0, 1).toUpperCase();
+    }
+    if (this.moduleName.trim().length > 0) {
+      result.item.moduleName = this.moduleName.trim();
+    }
+    appDataStore.save(result.item);
+    this.addModalVisible = false;
+    this.refreshApps();
+    promptAction.showToast({ message: `已解析并保存 ${result.item.name}` });
+  }
+
+  async onAppClick(item: AppLaunchItem): Promise<void> {
+    if (this.deleteMode) {
+      appDataStore.delete(item.id);
+      this.refreshApps();
+      promptAction.showToast({ message: `已移除 ${item.name}` });
+      return;
+    }
+    const ctx = getContext(this) as common.UIAbilityContext;
+    const msg = await appLaunchService.launch(ctx, item);
+    if (msg.length > 0) {
+      promptAction.showToast({ message: msg });
+    }
   }
 
   build() {
-    Column() {
-      Row() {
-        Text(this.labels().back)
-          .fontSize(18)
-          .fontColor(this.theme().text)
-          .onClick(() => router.back())
-        Blank()
-        Button(this.deleteMode ? this.labels().exitDeleteMode : this.labels().deleteMode)
-          .height(40)
-          .backgroundColor(this.deleteMode ? '#7f1d1d' : '#374151')
-          .onClick(() => this.deleteMode = !this.deleteMode)
-      }.width('100%').alignItems(VerticalAlign.Center)
+    Stack() {
+      AppBackdrop()
 
-      Text(this.labels().title)
-        .fontSize(36)
-        .fontWeight(FontWeight.Bold)
-        .fontColor(this.theme().text)
-        .alignSelf(ItemAlign.Start)
-        .margin({ top: 28 })
-
-      Text(this.statusText)
-        .fontSize(15)
-        .fontColor(this.theme().text)
-        .alignSelf(ItemAlign.Start)
-        .margin({ top: 12 })
-
-      Row() {
-        Column() {
-          Text(this.editingId > 0 ? this.labels().editEntry : this.labels().addEntry)
-            .fontSize(20)
-            .fontColor(this.theme().text)
-            .fontWeight(FontWeight.Medium)
-            .alignSelf(ItemAlign.Start)
-          TextInput({ text: this.appName, placeholder: this.labels().namePlaceholder })
-            .height(48)
-            .fontSize(16)
-            .margin({ top: 14 })
-            .onChange((value: string) => this.appName = value)
-          TextInput({ text: this.bundleName, placeholder: this.labels().bundlePlaceholder })
-            .height(48)
-            .fontSize(16)
-            .margin({ top: 12 })
-            .onChange((value: string) => this.bundleName = value)
-          TextInput({ text: this.abilityName, placeholder: this.labels().abilityPlaceholder })
-            .height(48)
-            .fontSize(16)
-            .margin({ top: 12 })
-            .onChange((value: string) => this.abilityName = value)
-          TextInput({ text: this.moduleName, placeholder: this.labels().modulePlaceholder })
-            .height(48)
-            .fontSize(16)
-            .margin({ top: 12 })
-            .onChange((value: string) => this.moduleName = value)
+      Column() {
+        Row({ space: 10 }) {
           Row() {
-            Button(this.labels().resolveAndSave)
-              .height(42)
-              .onClick(() => this.queryAndSave())
-            Button(this.labels().saveDirect)
-              .height(42)
-              .margin({ left: 12 })
-              .backgroundColor(this.theme().cardActiveBg)
-              .onClick(() => this.saveManual())
-            Button(this.labels().clear)
-              .height(42)
-              .margin({ left: 12 })
-              .backgroundColor(this.theme().panelBg)
-              .onClick(() => this.resetForm())
-          }.width('100%').margin({ top: 14 })
-          Text(this.labels().deleteNotice)
-            .fontSize(13)
-            .fontColor(this.theme().mutedText)
-            .margin({ top: 14 })
-            .alignSelf(ItemAlign.Start)
-        }
-        .width(420)
-        .padding(18)
-        .backgroundColor(this.theme().cardBg)
-        .borderRadius(16)
-
-        Column() {
-          Row() {
-            Text(`${this.labels().savedCountPrefix}${this.apps.length}`)
-              .fontSize(20)
-              .fontColor(this.theme().text)
-              .fontWeight(FontWeight.Medium)
-            Blank()
-            Button(this.labels().refresh)
-              .height(36)
-              .backgroundColor(this.theme().cardActiveBg)
-              .onClick(() => this.refreshApps())
-          }.width('100%').alignItems(VerticalAlign.Center)
-
-          if (this.apps.length === 0) {
-            Column() {
-              Text(this.labels().empty)
-                .fontSize(18)
-                .fontColor(this.theme().mutedText)
-              Text(this.labels().emptyHint)
-                .fontSize(14)
-                .fontColor(this.theme().mutedText)
-                .margin({ top: 8 })
-            }.width('100%').layoutWeight(1).justifyContent(FlexAlign.Center)
-          } else {
-            List() {
-              ForEach(this.apps, (item: AppLaunchItem) => {
-                ListItem() {
-                  this.appCard(item)
-                }.margin({ top: 12 })
-              }, (item: AppLaunchItem) => `${item.id}`)
-            }.width('100%').layoutWeight(1).margin({ top: 8 })
+            Image($r('app.media.v_back')).width(18).height(18).fillColor('#FFFFFF')
           }
+          .width(34).height(34).justifyContent(FlexAlign.Center)
+          .backgroundColor('#55000000').borderRadius(17)
+          .onClick(() => router.back())
+
+          Row().width(4).height(24).backgroundColor(this.theme().primary).borderRadius(2)
+          Text(this.labels().title).fontSize(22).fontWeight(FontWeight.Bold).fontColor('#FFFFFF')
+          Blank()
+          if (this.deleteMode) {
+            Text('点击图标即可移除，返回键退出').fontSize(13).fontColor('#FCA5A5')
+          }
+          Row() {
+            Image($r('app.media.icon_circle_plus')).width(20).height(20).fillColor('#FFFFFF')
+          }
+          .width(36).height(36).justifyContent(FlexAlign.Center)
+          .backgroundColor('#55000000').borderRadius(18)
+          .onClick(() => this.openAddModal())
+
+          Row() {
+            Image($r('app.media.icon_delete')).width(20).height(20).fillColor('#FFFFFF')
+          }
+          .width(36).height(36).justifyContent(FlexAlign.Center)
+          .backgroundColor(this.deleteMode ? this.theme().primary70 : '#55000000').borderRadius(18)
+          .border(this.deleteMode ? { width: 1.5, color: '#FFFFFF' } : { width: 0 })
+          .onClick(() => this.deleteMode = !this.deleteMode)
         }
-        .layoutWeight(1)
-        .height('100%')
-        .margin({ left: 24 })
+        .width('100%')
+        .padding({ left: 24, right: 24, top: 14, bottom: 10 })
+        .alignItems(VerticalAlign.Center)
+
+        if (this.apps.length === 0) {
+          Column({ space: 10 }) {
+            Image($r('app.media.hm_drawer')).width(52).height(52).fillColor('#80FFFFFF')
+            Text('暂无快捷应用，点击右上角 + 添加鸿蒙应用包名快速启动')
+              .fontSize(14).fontColor('#CCFFFFFF')
+          }
+          .width('100%').layoutWeight(1).justifyContent(FlexAlign.Center)
+        } else {
+          Grid() {
+            ForEach(this.apps, (item: AppLaunchItem) => {
+              GridItem() {
+                Stack({ alignContent: Alignment.Center }) {
+                  Column({ space: 8 }) {
+                    Text(item.iconText)
+                      .width(52).height(52).fontSize(24).fontWeight(FontWeight.Bold).fontColor('#FFFFFF')
+                      .textAlign(TextAlign.Center).backgroundColor(this.theme().primary70).borderRadius(14)
+                    Text(item.name)
+                      .fontSize(13).fontColor('#FFFFFF').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                  }
+                  .width('100%').height(112).justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center)
+                  .padding(8).backgroundColor('#803D3D3D').borderRadius(12)
+
+                  if (this.deleteMode) {
+                    Column() {
+                      Image($r('app.media.icon_delete')).width(34).height(34).fillColor('#FFFFFF')
+                    }
+                    .width('100%').height(112).justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center)
+                    .backgroundColor('#99601216').borderRadius(12)
+                  }
+                }
+                .onClick(() => this.onAppClick(item))
+                .gesture(LongPressGesture().onAction(() => this.deleteMode = !this.deleteMode))
+              }
+            }, (item: AppLaunchItem) => `${item.id}`)
+          }
+          .columnsTemplate('1fr 1fr 1fr 1fr 1fr')
+          .columnsGap(14).rowsGap(14)
+          .width('100%').layoutWeight(1).padding({ left: 32, right: 32, top: 8, bottom: 18 })
+        }
       }
       .width('100%')
-      .layoutWeight(1)
-      .margin({ top: 22 })
+      .height('100%')
+
+      if (this.addModalVisible) {
+        Stack({ alignContent: Alignment.Center }) {
+          Column().width('100%').height('100%').backgroundColor('#80000000').onClick(() => this.addModalVisible = false)
+          Column({ space: 10 }) {
+            Text('添加快捷应用').fontSize(17).fontWeight(FontWeight.Bold).fontColor('#FFFFFF').width('100%')
+            TextInput({ text: this.appName, placeholder: '应用名称' })
+              .height(38).width('100%').fontSize(13).fontColor('#FFFFFF').placeholderColor('#80FFFFFF')
+              .backgroundColor('#66000000').borderRadius(6)
+              .onChange((v: string) => this.appName = v)
+            TextInput({ text: this.bundleName, placeholder: '包名 (如 com.huawei.hmos.settings)' })
+              .height(38).width('100%').fontSize(13).fontColor('#FFFFFF').placeholderColor('#80FFFFFF')
+              .backgroundColor('#66000000').borderRadius(6)
+              .onChange((v: string) => this.bundleName = v)
+            Row({ space: 8 }) {
+              TextInput({ text: this.abilityName, placeholder: 'Ability (默认 EntryAbility)' })
+                .height(38).layoutWeight(1).fontSize(13).fontColor('#FFFFFF').placeholderColor('#80FFFFFF')
+                .backgroundColor('#66000000').borderRadius(6)
+                .onChange((v: string) => this.abilityName = v)
+              TextInput({ text: this.moduleName, placeholder: 'Module (可选)' })
+                .height(38).width(110).fontSize(13).fontColor('#FFFFFF').placeholderColor('#80FFFFFF')
+                .backgroundColor('#66000000').borderRadius(6)
+                .onChange((v: string) => this.moduleName = v)
+            }.width('100%')
+            Row({ space: 8 }) {
+              Button('取消').height(36).backgroundColor('#803D3D3D').fontColor('#FFFFFF')
+                .onClick(() => this.addModalVisible = false)
+              Button('查询保存').height(36).layoutWeight(1).backgroundColor('#803D3D3D').fontColor('#FFFFFF')
+                .onClick(() => this.queryAndSave())
+              Button('直接保存').height(36).layoutWeight(1).backgroundColor(this.theme().primary).fontColor('#FFFFFF')
+                .onClick(() => this.saveManual())
+            }.width('100%').margin({ top: 4 })
+          }
+          .width('56%').padding(20)
+          .backgroundColor(this.theme().dialogBg).borderRadius(12).border({ width: 1, color: '#33FFFFFF' })
+        }.width('100%').height('100%')
+      }
     }
     .width('100%')
     .height('100%')
-    .padding(48)
-    .backgroundColor(this.theme().pageBg)
   }
 }

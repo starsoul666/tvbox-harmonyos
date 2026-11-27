@@ -9,89 +9,134 @@ import {
   LiveTimeoutOptions,
   LocaleOptions,
   PlayerOptions,
+  playerIndexByValue,
+  playerValueByIndex,
   RenderOptions,
   ScaleOptions,
   SearchViewOptions,
-  ThemeOptions,
-  playerIndexByValue,
-  playerValueByIndex
+  ThemeOptions
 } from '../constants/AppDefaults';
 import { HawkConfig } from '../constants/HawkConfig';
 import { SourceBean } from '../models/TvBoxModels';
+import { AppBackdrop } from '../components/common/AppBackdrop';
 import { apiConfigService } from '../services/ApiConfigService';
 import { appearanceService, SettingsLabels, ThemePalette } from '../services/AppearanceService';
+import { localServerService } from '../services/LocalServerService';
 import { settingsStore } from '../services/SettingsStore';
 import { vodDataStore } from '../services/VodDataStore';
 import { errorMessage } from '../utils/ErrorUtil';
 
+/**
+ * 1:1 Android `SettingActivity` + `ModelSettingFragment` (`fragment_model.xml`) + `ApiDialog` (`dialog_api.xml`):
+ * - Full-bleed `AppBackdrop`
+ * - Top `[配置地址 | <url>] [历史图标]` bar
+ * - Exact 2-column translucent glass tile grid matching `fragment_model.xml`
+ * - Exact Android `ApiDialog` (Left QRCode + Right 4 inputs + 3 history icons),
+ *   `SelectDialog`, `HomeIconDialog`, `BackupDialog`, `ResetDialog`, `AboutDialog`.
+ */
 @Entry
 @Component
 struct Settings {
   @State apiUrl: string = '';
-  @State liveUrl: string = '';
-  @State epgUrl: string = '';
   @State apiHistory: string[] = [];
+  @State liveUrl: string = '';
   @State liveHistory: string[] = [];
+  @State epgUrl: string = '';
   @State epgHistory: string[] = [];
-  @State status: string = '未加载';
-  @State sourceCount: number = 0;
-  @State sources: SourceBean[] = [];
+  @State proxyServer: string = '';
   @State homeApi: string = '';
-  @State panel: string = '';
-  @State pickVisible: boolean = false;
-  @State pickTitle: string = '';
-  @State pickOptions: string[] = [];
-  @State pickSelected: number = 0;
-  private pickAction: (index: number) => void = () => {};
-  @State confirmResetVisible: boolean = false;
-  @State aboutVisible: boolean = false;
+  @State sources: SourceBean[] = [];
+  @State status: string = '';
+  @State loading: boolean = false;
 
-  @State debugOpen: boolean = false;
+  // Settings values
   @State homeShowSource: boolean = true;
   @State homeDefaultShow: boolean = false;
   @State homeRec: number = 1;
-  @State homeNum: number = 4;
-  @State showPreview: boolean = true;
+  @State homeNum: number = 0;
+  @State homeSearchPosition: boolean = false;
+  @State homeMenuPosition: boolean = true;
   @State playScale: number = 0;
-  @State backgroundPlay: number = 0;
   @State playType: number = 1;
   @State playRender: number = 0;
   @State ijkCodec: string = '硬解码';
-  @State playTimeStep: number = 5;
+  @State backgroundPlay: number = 0;
+  @State showPreview: boolean = true;
   @State videoPurify: boolean = true;
-  @State homeLocale: number = 0;
-  @State themeSelect: number = 0;
-  @State searchView: number = 1;
-  @State fastSearchMode: boolean = false;
-  @State parseWebView: boolean = true;
-  @State dohUrl: number = 0;
   @State liveChannelReverse: boolean = false;
   @State liveCrossGroup: boolean = false;
   @State liveShowTime: boolean = false;
   @State liveShowNetSpeed: boolean = false;
   @State liveSkipPassword: boolean = false;
-  @State liveConnectTimeout: number = 1;
-  @State proxyServer: string = '';
-  @State homeSearchPosition: boolean = false;
-  @State homeMenuPosition: boolean = true;
-  @State homeRecStyle: boolean = true;
+  @State liveConnectTimeout: number = 2;
+  @State searchView: number = 1;
+  @State fastSearchMode: boolean = false;
+  @State homeLocale: number = 0;
+  @State themeSelect: number = 0;
+  @State dohUrl: number = 0;
+  @State parseWebView: boolean = true;
+  @State debugOpen: boolean = false;
+
+  // Modals
+  @State apiDialogVisible: boolean = false;
+  @State draftApiUrl: string = '';
+  @State draftLiveUrl: string = '';
+  @State draftEpgUrl: string = '';
+  @State draftProxyServer: string = '';
+
+  @State historyModalVisible: boolean = false;
+  @State historyModalTitle: string = '';
+  @State historyModalKey: string = '';
+  @State historyModalItems: string[] = [];
+
+  @State sourceModalVisible: boolean = false;
+  @State homeIconModalVisible: boolean = false;
+  @State backupModalVisible: boolean = false;
   @State backupList: string[] = [];
+  @State resetModalVisible: boolean = false;
+  @State aboutModalVisible: boolean = false;
+
+  @State pickVisible: boolean = false;
+  @State pickTitle: string = '';
+  @State pickOptions: string[] = [];
+  @State pickSelected: number = 0;
+  private pickAction: (index: number) => void = () => {};
 
   aboutToAppear(): void {
     this.initPage();
   }
 
   onBackPress(): boolean {
+    if (this.historyModalVisible) {
+      this.historyModalVisible = false;
+      return true;
+    }
     if (this.pickVisible) {
       this.pickVisible = false;
       return true;
     }
-    if (this.confirmResetVisible) {
-      this.confirmResetVisible = false;
+    if (this.apiDialogVisible) {
+      this.apiDialogVisible = false;
       return true;
     }
-    if (this.aboutVisible) {
-      this.aboutVisible = false;
+    if (this.sourceModalVisible) {
+      this.sourceModalVisible = false;
+      return true;
+    }
+    if (this.homeIconModalVisible) {
+      this.homeIconModalVisible = false;
+      return true;
+    }
+    if (this.backupModalVisible) {
+      this.backupModalVisible = false;
+      return true;
+    }
+    if (this.resetModalVisible) {
+      this.resetModalVisible = false;
+      return true;
+    }
+    if (this.aboutModalVisible) {
+      this.aboutModalVisible = false;
       return true;
     }
     return false;
@@ -101,59 +146,49 @@ struct Settings {
     await settingsStore.init(getContext(this));
     await appearanceService.init();
     this.apiUrl = await settingsStore.get<string>(HawkConfig.API_URL, '');
+    this.apiHistory = await settingsStore.get<string[]>(HawkConfig.API_HISTORY, []);
     this.liveUrl = await settingsStore.get<string>(HawkConfig.LIVE_URL, '');
+    this.liveHistory = await settingsStore.get<string[]>(HawkConfig.LIVE_HISTORY, []);
     this.epgUrl = await settingsStore.get<string>(HawkConfig.EPG_URL, '');
+    this.epgHistory = await settingsStore.get<string[]>(HawkConfig.EPG_HISTORY, []);
+    this.proxyServer = await settingsStore.get<string>(HawkConfig.PROXY_SERVER, '');
     this.homeApi = await settingsStore.get<string>(HawkConfig.HOME_API, '');
-    this.apiHistory = await this.readHistoryList(HawkConfig.API_HISTORY);
-    this.liveHistory = await this.readHistoryList(HawkConfig.LIVE_HISTORY);
-    this.epgHistory = await this.readHistoryList(HawkConfig.EPG_HISTORY);
 
-    this.debugOpen = await settingsStore.get<boolean>(HawkConfig.DEBUG_OPEN, false);
     this.homeShowSource = await settingsStore.get<boolean>(HawkConfig.HOME_SHOW_SOURCE, true);
     this.homeDefaultShow = await settingsStore.get<boolean>(HawkConfig.HOME_DEFAULT_SHOW, false);
     this.homeRec = await settingsStore.get<number>(HawkConfig.HOME_REC, 1);
-    this.homeNum = await settingsStore.get<number>(HawkConfig.HOME_NUM, 4);
-    this.showPreview = await settingsStore.get<boolean>(HawkConfig.SHOW_PREVIEW, true);
+    this.homeNum = await settingsStore.get<number>(HawkConfig.HOME_NUM, 0);
+    this.homeSearchPosition = await settingsStore.get<boolean>(HawkConfig.HOME_SEARCH_POSITION, false);
+    this.homeMenuPosition = await settingsStore.get<boolean>(HawkConfig.HOME_MENU_POSITION, true);
     this.playScale = await settingsStore.get<number>(HawkConfig.PLAY_SCALE, 0);
-    this.backgroundPlay = await settingsStore.get<number>(HawkConfig.BACKGROUND_PLAY_TYPE, 0);
     this.playType = await settingsStore.get<number>(HawkConfig.PLAY_TYPE, 1);
     this.playRender = await settingsStore.get<number>(HawkConfig.PLAY_RENDER, 0);
     this.ijkCodec = await settingsStore.get<string>(HawkConfig.IJK_CODEC, '硬解码');
-    this.playTimeStep = await settingsStore.get<number>(HawkConfig.PLAY_TIME_STEP, 5);
+    this.backgroundPlay = await settingsStore.get<number>(HawkConfig.BACKGROUND_PLAY_TYPE, 0);
+    this.showPreview = await settingsStore.get<boolean>(HawkConfig.SHOW_PREVIEW, true);
     this.videoPurify = await settingsStore.get<boolean>(HawkConfig.VIDEO_PURIFY, true);
-    this.homeLocale = await settingsStore.get<number>(HawkConfig.HOME_LOCALE, 0);
-    this.themeSelect = await settingsStore.get<number>(HawkConfig.THEME_SELECT, 0);
-    appearanceService.setLocale(this.homeLocale);
-    appearanceService.setTheme(this.themeSelect);
-    this.searchView = await settingsStore.get<number>(HawkConfig.SEARCH_VIEW, 1);
-    this.fastSearchMode = await settingsStore.get<boolean>(HawkConfig.FAST_SEARCH_MODE, false);
-    this.parseWebView = await settingsStore.get<boolean>(HawkConfig.PARSE_WEBVIEW, true);
-    this.dohUrl = await settingsStore.get<number>(HawkConfig.DOH_URL, 0);
     this.liveChannelReverse = await settingsStore.get<boolean>(HawkConfig.LIVE_CHANNEL_REVERSE, false);
     this.liveCrossGroup = await settingsStore.get<boolean>(HawkConfig.LIVE_CROSS_GROUP, false);
     this.liveShowTime = await settingsStore.get<boolean>(HawkConfig.LIVE_SHOW_TIME, false);
     this.liveShowNetSpeed = await settingsStore.get<boolean>(HawkConfig.LIVE_SHOW_NET_SPEED, false);
     this.liveSkipPassword = await settingsStore.get<boolean>(HawkConfig.LIVE_SKIP_PASSWORD, false);
-    this.liveConnectTimeout = await settingsStore.get<number>(HawkConfig.LIVE_CONNECT_TIMEOUT, 1);
-    this.proxyServer = await settingsStore.get<string>(HawkConfig.PROXY_SERVER, '');
-    this.homeSearchPosition = await settingsStore.get<boolean>(HawkConfig.HOME_SEARCH_POSITION, false);
-    this.homeMenuPosition = await settingsStore.get<boolean>(HawkConfig.HOME_MENU_POSITION, true);
-    this.homeRecStyle = await settingsStore.get<boolean>(HawkConfig.HOME_REC_STYLE, true);
+    this.liveConnectTimeout = await settingsStore.get<number>(HawkConfig.LIVE_CONNECT_TIMEOUT, 2);
+    this.searchView = await settingsStore.get<number>(HawkConfig.SEARCH_VIEW, 1);
+    this.fastSearchMode = await settingsStore.get<boolean>(HawkConfig.FAST_SEARCH_MODE, false);
+    this.homeLocale = await settingsStore.get<number>(HawkConfig.HOME_LOCALE, 0);
+    this.themeSelect = await settingsStore.get<number>(HawkConfig.THEME_SELECT, 0);
+    this.dohUrl = await settingsStore.get<number>(HawkConfig.DOH_URL, 0);
+    this.parseWebView = await settingsStore.get<boolean>(HawkConfig.PARSE_WEBVIEW, true);
+    this.debugOpen = await settingsStore.get<boolean>(HawkConfig.DEBUG_OPEN, false);
     this.backupList = settingsStore.listBackups();
-
-    this.refreshSources();
+    this.refreshSourcesFromState();
   }
 
-  refreshSources(): void {
-    const state = apiConfigService.state;
-    const all: SourceBean[] = Object.keys(state.sourceBeanList).map((key: string) => state.sourceBeanList[key]);
-    this.sources = all.filter((item: SourceBean) => item.hide === 0);
-    this.sourceCount = all.length;
-    const labels = this.labels();
-    if (this.sourceCount > 0) {
-      this.status = `${labels.loadSuccessPrefix}${this.sourceCount}${labels.loadSuccessSuffix}`;
-    } else {
-      this.status = this.homeLocale === 1 ? 'Not loaded' : '未加载';
+  refreshSourcesFromState(): void {
+    const map = apiConfigService.state.sourceBeanList;
+    this.sources = Object.keys(map).map((k: string) => map[k]).filter((s: SourceBean) => s.hide === 0);
+    if (apiConfigService.state.homeSource !== undefined) {
+      this.homeApi = apiConfigService.state.homeSource.key;
     }
   }
 
@@ -166,161 +201,117 @@ struct Settings {
     return appearanceService.settingsLabels();
   }
 
-  async readHistoryList(key: string): Promise<string[]> {
-    const raw = await settingsStore.get<string>(key, '');
-    if (raw.length === 0) {
-      return [];
+  homeSourceName(): string {
+    const found = this.sources.find((s: SourceBean) => s.key === this.homeApi);
+    if (found !== undefined) {
+      return found.name;
     }
-    return raw.split('\n').filter((item: string) => item.trim().length > 0);
+    return apiConfigService.state.homeSource?.name || '未选择';
   }
 
-  async appendHistoryList(key: string, current: string[], url: string): Promise<string[]> {
-    const value = url.trim();
-    if (value.length === 0) {
+  optionLabel(options: string[], index: number): string {
+    return index >= 0 && index < options.length ? options[index] : (options[0] || '');
+  }
+
+  openApiDialog(): void {
+    this.draftApiUrl = this.apiUrl;
+    this.draftLiveUrl = this.liveUrl;
+    this.draftEpgUrl = this.epgUrl;
+    this.draftProxyServer = this.proxyServer;
+    this.apiDialogVisible = true;
+  }
+
+  async appendHistory(key: string, current: string[], value: string): Promise<string[]> {
+    const trimmed = value.trim();
+    if (trimmed.length === 0) {
       return current;
     }
-    const next: string[] = [value];
-    for (const item of current) {
-      if (item !== value && next.length < 20) {
-        next.push(item);
-      }
-    }
-    await settingsStore.put(key, next.join('\n'));
+    const next = [trimmed].concat(current.filter((item: string) => item !== trimmed)).slice(0, 20);
+    await settingsStore.put(key, next);
     return next;
   }
 
-  async deleteHistoryItem(key: string, url: string): Promise<void> {
-    if (key === HawkConfig.API_HISTORY) {
-      this.apiHistory = this.apiHistory.filter((item: string) => item !== url);
-      await settingsStore.put(key, this.apiHistory.join('\n'));
-    } else if (key === HawkConfig.LIVE_HISTORY) {
-      this.liveHistory = this.liveHistory.filter((item: string) => item !== url);
-      await settingsStore.put(key, this.liveHistory.join('\n'));
-    } else if (key === HawkConfig.EPG_HISTORY) {
-      this.epgHistory = this.epgHistory.filter((item: string) => item !== url);
-      await settingsStore.put(key, this.epgHistory.join('\n'));
+  async submitApiDialog(): Promise<void> {
+    this.apiDialogVisible = false;
+    this.apiUrl = this.draftApiUrl.trim();
+    this.liveUrl = this.draftLiveUrl.trim();
+    this.epgUrl = this.draftEpgUrl.trim();
+    this.proxyServer = this.draftProxyServer.trim();
+
+    await settingsStore.put(HawkConfig.API_URL, this.apiUrl);
+    await settingsStore.put(HawkConfig.LIVE_URL, this.liveUrl);
+    await settingsStore.put(HawkConfig.EPG_URL, this.epgUrl);
+    await settingsStore.put(HawkConfig.PROXY_SERVER, this.proxyServer);
+
+    this.apiHistory = await this.appendHistory(HawkConfig.API_HISTORY, this.apiHistory, this.apiUrl);
+    this.liveHistory = await this.appendHistory(HawkConfig.LIVE_HISTORY, this.liveHistory, this.liveUrl);
+    this.epgHistory = await this.appendHistory(HawkConfig.EPG_HISTORY, this.epgHistory, this.epgUrl);
+
+    if (this.apiUrl.length > 0) {
+      this.loading = true;
+      this.status = '正在加载数据源配置...';
+      try {
+        await apiConfigService.loadConfig(this.apiUrl, false);
+        this.refreshSourcesFromState();
+        this.status = `已加载 ${this.sources.length} 个数据源`;
+        promptAction.showToast({ message: this.status });
+      } catch (error) {
+        this.status = `加载失败：${errorMessage(error)}`;
+        promptAction.showToast({ message: this.status });
+      } finally {
+        this.loading = false;
+      }
+    } else {
+      promptAction.showToast({ message: '已保存配置' });
     }
   }
 
-  async putBoolean(key: string, value: boolean): Promise<void> {
-    await settingsStore.put(key, value);
+  openHistoryModal(title: string, key: string, items: string[]): void {
+    this.historyModalTitle = title;
+    this.historyModalKey = key;
+    this.historyModalItems = items.slice();
+    this.historyModalVisible = true;
   }
 
-  async putNumber(key: string, value: number): Promise<void> {
-    await settingsStore.put(key, value);
-  }
-
-  async putString(key: string, value: string): Promise<void> {
-    await settingsStore.put(key, value);
-  }
-
-  async loadConfig(): Promise<void> {
-    const url = this.apiUrl.trim();
-    if (url.length === 0) {
-      promptAction.showToast({ message: this.labels().pleaseInputConfig });
-      return;
-    }
-    try {
-      this.status = this.labels().loadConfig;
-      await settingsStore.put(HawkConfig.API_URL, url);
-      await apiConfigService.loadConfig(url, false);
-      this.apiHistory = await this.appendHistoryList(HawkConfig.API_HISTORY, this.apiHistory, url);
-      this.refreshSources();
-      if (apiConfigService.state.liveSourceUrl.length > 0) {
-        this.liveHistory = await this.appendHistoryList(
-          HawkConfig.LIVE_HISTORY, this.liveHistory, apiConfigService.state.liveSourceUrl);
-        if (this.liveUrl.length === 0) {
-          this.liveUrl = apiConfigService.state.liveSourceUrl;
-          await settingsStore.put(HawkConfig.LIVE_URL, this.liveUrl);
+  async selectHistoryItem(val: string): Promise<void> {
+    this.historyModalVisible = false;
+    if (this.historyModalKey === HawkConfig.API_HISTORY) {
+      this.draftApiUrl = val;
+      if (!this.apiDialogVisible) {
+        this.apiUrl = val;
+        await settingsStore.put(HawkConfig.API_URL, val);
+        this.loading = true;
+        try {
+          await apiConfigService.loadConfig(val, false);
+          this.refreshSourcesFromState();
+          promptAction.showToast({ message: `已切换配置 (${this.sources.length} 源)` });
+        } catch (error) {
+          promptAction.showToast({ message: `加载失败：${errorMessage(error)}` });
+        } finally {
+          this.loading = false;
         }
       }
-      if (apiConfigService.state.liveEpgUrl.length > 0) {
-        this.epgHistory = await this.appendHistoryList(
-          HawkConfig.EPG_HISTORY, this.epgHistory, apiConfigService.state.liveEpgUrl);
-        if (this.epgUrl.length === 0) {
-          this.epgUrl = apiConfigService.state.liveEpgUrl;
-          await settingsStore.put(HawkConfig.EPG_URL, this.epgUrl);
-        }
-      }
-      const labels = this.labels();
-      this.status = `${labels.loadSuccessPrefix}${this.sourceCount}${labels.loadSuccessSuffix}`;
-      promptAction.showToast({ message: this.status });
-    } catch (error) {
-      this.status = `${this.labels().loadFailedPrefix}${errorMessage(error as Error)}`;
-      promptAction.showToast({ message: this.status });
+    } else if (this.historyModalKey === HawkConfig.LIVE_HISTORY) {
+      this.draftLiveUrl = val;
+    } else if (this.historyModalKey === HawkConfig.EPG_HISTORY) {
+      this.draftEpgUrl = val;
     }
   }
 
-  async selectHomeSource(source: SourceBean): Promise<void> {
-    await apiConfigService.setHomeSource(source);
-    this.homeApi = source.key;
-    this.panel = '';
-    promptAction.showToast({ message: `${this.labels().homeSourcePrefix}${source.name}` });
-  }
-
-  async clearCache(): Promise<void> {
-    apiConfigService.clearConfigCache(this.apiUrl);
-    this.status = this.labels().cacheCleared;
-    promptAction.showToast({ message: this.status });
-  }
-
-  async clearHistoryRecords(): Promise<void> {
-    vodDataStore.deleteVodRecordAll();
-    promptAction.showToast({ message: this.labels().watchHistoryCleared });
-  }
-
-  async clearSearchRecords(): Promise<void> {
-    vodDataStore.clearSearchKeywords();
-    promptAction.showToast({ message: this.labels().searchHistoryCleared });
-  }
-
-  async createBackup(): Promise<void> {
-    const name = await settingsStore.createBackup();
-    if (name.length > 0) {
-      this.backupList = settingsStore.listBackups();
-      promptAction.showToast({ message: this.labels().backupCreated });
-    } else {
-      promptAction.showToast({ message: this.labels().backupFailed });
+  async deleteHistoryItem(val: string): Promise<void> {
+    const next = this.historyModalItems.filter((item: string) => item !== val);
+    this.historyModalItems = next;
+    await settingsStore.put(this.historyModalKey, next);
+    if (this.historyModalKey === HawkConfig.API_HISTORY) {
+      this.apiHistory = next;
+    } else if (this.historyModalKey === HawkConfig.LIVE_HISTORY) {
+      this.liveHistory = next;
+    } else if (this.historyModalKey === HawkConfig.EPG_HISTORY) {
+      this.epgHistory = next;
     }
   }
 
-  async restoreBackup(fileName: string): Promise<void> {
-    const ok = await settingsStore.restoreBackup(fileName);
-    if (ok) {
-      apiConfigService.resetState();
-      promptAction.showToast({ message: this.labels().backupRestored });
-      await this.initPage();
-    } else {
-      promptAction.showToast({ message: this.labels().backupFailed });
-    }
-  }
-
-  deleteBackupEntry(fileName: string): void {
-    settingsStore.deleteBackup(fileName);
-    this.backupList = settingsStore.listBackups();
-  }
-
-  async resetAppConfirmed(): Promise<void> {
-    this.confirmResetVisible = false;
-    await settingsStore.clearAll();
-    settingsStore.clearAllAppFiles();
-    vodDataStore.deleteVodRecordAll();
-    vodDataStore.deleteVodCollectAll();
-    vodDataStore.clearSearchKeywords();
-    apiConfigService.resetState();
-    this.apiUrl = '';
-    this.liveUrl = '';
-    this.epgUrl = '';
-    this.panel = '';
-    await this.initPage();
-    promptAction.showToast({ message: this.labels().resetDone });
-  }
-
-  togglePanel(name: string): void {
-    this.panel = this.panel === name ? '' : name;
-  }
-
-  showPicker(title: string, options: string[], selected: number, apply: (index: number) => void): void {
+  showPicker(title: string, options: string[], selected: number, apply: (idx: number) => void): void {
     this.pickTitle = title;
     this.pickOptions = options;
     this.pickSelected = selected >= 0 && selected < options.length ? selected : 0;
@@ -328,857 +319,629 @@ struct Settings {
     this.pickVisible = true;
   }
 
-  pickSelect(index: number): void {
-    this.pickAction(index);
-    this.pickVisible = false;
-  }
-
-  homeNumLabel(): string {
-    const index = this.homeNum >= 0 && this.homeNum < HomeNumValues.length ? this.homeNum : 0;
-    return this.homeLocale === 1 ? `${HomeNumValues[index]}` : `${HomeNumValues[index]}条`;
-  }
-
-  optionLabel(options: string[], index: number): string {
-    return index >= 0 && index < options.length ? options[index] : options[0];
-  }
-
-  @Builder
-  sectionTitle(text: string) {
-    Row() {
-      Row()
-        .width(5)
-        .height(22)
-        .backgroundColor(this.theme().primary)
-        .borderRadius(3)
-      Text(text)
-        .fontSize(20)
-        .fontWeight(FontWeight.Bold)
-        .fontColor(this.theme().text)
-        .margin({ left: 10 })
-    }
-    .width('100%')
-    .alignItems(VerticalAlign.Center)
-    .margin({ top: 20, bottom: 10 })
+  async resetAllConfirmed(): Promise<void> {
+    this.resetModalVisible = false;
+    await settingsStore.clearAll();
+    settingsStore.clearAllAppFiles();
+    vodDataStore.deleteVodRecordAll();
+    vodDataStore.deleteVodCollectAll();
+    vodDataStore.clearSearchKeywords();
+    apiConfigService.resetState();
+    await this.initPage();
+    promptAction.showToast({ message: '已重置全部应用数据' });
   }
 
   @Builder
-  cell(
-    label: string,
-    subLabel: string,
-    value: string,
-    isSwitch: boolean,
-    swValue: boolean,
-    panelName: string,
-    onToggle: (next: boolean) => void,
-    pickOptions: string[] = [],
-    pickSelected: number = 0,
-    onPick: (index: number) => void = () => {}
-  ) {
+  settingTile(label: string, value: string, onTap: () => void) {
     Row() {
-      Column() {
-        Text(label)
-          .fontSize(15)
-          .fontColor(this.theme().text)
+      Text(label)
+        .fontSize(14)
+        .fontColor('#FFFFFF')
+        .maxLines(1)
+      Blank()
+      if (value.length > 0) {
+        Text(value)
+          .fontSize(13)
+          .fontColor('#CCFFFFFF')
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-        if (subLabel.length > 0) {
-          Text(subLabel)
-            .fontSize(11)
-            .fontColor(this.theme().mutedText)
-            .margin({ top: 3 })
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-        }
+          .constraintSize({ maxWidth: 110 })
       }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
-
-      if (isSwitch) {
-        Text(swValue ? this.labels().enabled : this.labels().disabled)
-          .fontSize(14)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(swValue ? this.theme().primary : this.theme().mutedText)
-      } else {
-        Row() {
-          Text(value)
-            .fontSize(14)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.theme().mutedText)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-          Text('>')
-            .fontSize(16)
-            .fontColor(this.theme().subtleText)
-            .margin({ left: 6 })
-        }
-        .alignItems(VerticalAlign.Center)
-      }
+      Text('>')
+        .fontSize(14)
+        .fontColor('#99FFFFFF')
+        .margin({ left: 6 })
     }
-    .height(54)
+    .height(42)
     .layoutWeight(1)
-    .padding({ left: 16, right: 16 })
-    .backgroundColor(this.panel === panelName ? this.theme().cardActiveBg : this.theme().cardBg)
-    .borderRadius(12)
+    .padding({ left: 12, right: 12 })
+    .backgroundColor('#803D3D3D')
+    .borderRadius(6)
+    .alignItems(VerticalAlign.Center)
     .focusable(true)
-    .onClick(() => {
-      if (isSwitch) {
-        onToggle(!swValue);
-      } else {
-        this.showPicker(label, pickOptions, pickSelected, onPick);
-      }
-    })
-  }
-
-  @Builder
-  historyListPanel(historyKey: string, items: string[], activeUrl: string, onSelect: (url: string) => void) {
-    Column() {
-      if (items.length === 0) {
-        Text(this.homeLocale === 1 ? 'No history records' : '暂无历史地址')
-          .fontSize(13)
-          .fontColor(this.theme().mutedText)
-          .padding({ top: 6, bottom: 6 })
-      } else {
-        ForEach(items, (item: string) => {
-          Row() {
-            Text(item)
-              .fontSize(13)
-              .fontColor(item === activeUrl ? this.theme().primary : this.theme().text)
-              .layoutWeight(1)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .onClick(() => onSelect(item))
-            Button(this.homeLocale === 1 ? 'Del' : '删')
-              .height(28)
-              .fontSize(11)
-              .margin({ left: 8 })
-              .backgroundColor(this.theme().panelBg)
-              .fontColor(this.theme().mutedText)
-              .onClick(() => this.deleteHistoryItem(historyKey, item))
-          }
-          .width('100%')
-          .height(40)
-          .padding({ left: 12, right: 8 })
-          .backgroundColor(this.theme().fieldBg)
-          .borderRadius(8)
-          .margin({ bottom: 6 })
-          .alignItems(VerticalAlign.Center)
-        }, (item: string) => `${historyKey}:${item}`)
-      }
-    }
-    .width('100%')
-    .margin({ top: 8 })
-  }
-
-  @Builder
-  renderPicker() {
-    Stack() {
-      Row()
-        .width('100%')
-        .height('100%')
-        .backgroundColor('#99000000')
-        .onClick(() => this.pickVisible = false)
-
-      Column() {
-        Row() {
-          Row()
-            .width(5)
-            .height(20)
-            .backgroundColor(this.theme().primary)
-            .borderRadius(3)
-          Text(this.pickTitle)
-            .fontSize(19)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(this.theme().text)
-            .margin({ left: 10 })
-        }
-        .width('100%')
-        .alignItems(VerticalAlign.Center)
-        .padding({ bottom: 12 })
-
-        Scroll() {
-          Column() {
-            ForEach(this.pickOptions, (item: string, index: number) => {
-              Row() {
-                Text(item)
-                  .fontSize(15)
-                  .fontColor(this.theme().text)
-                  .layoutWeight(1)
-                if (index === this.pickSelected) {
-                  Text('✓')
-                    .fontSize(16)
-                    .fontWeight(FontWeight.Bold)
-                    .fontColor(this.theme().primary)
-                }
-              }
-              .width('100%')
-              .height(44)
-              .padding({ left: 14, right: 14 })
-              .backgroundColor(index === this.pickSelected ? this.theme().cardActiveBg : this.theme().fieldBg)
-              .borderRadius(10)
-              .margin({ bottom: 8 })
-              .focusable(true)
-              .onClick(() => this.pickSelect(index))
-            }, (item: string, idx: number) => `${idx}:${item}`)
-          }
-          .width('100%')
-        }
-        .scrollable(ScrollDirection.Vertical)
-        .width('100%')
-        .layoutWeight(1)
-      }
-      .width(400)
-      .height(340)
-      .padding(20)
-      .backgroundColor(this.theme().cardBg)
-      .borderRadius(16)
-    }
-    .width('100%')
-    .height('100%')
-  }
-
-  @Builder
-  confirmResetDialog() {
-    Stack() {
-      Row()
-        .width('100%')
-        .height('100%')
-        .backgroundColor('#99000000')
-        .onClick(() => this.confirmResetVisible = false)
-
-      Column() {
-        Text(this.homeLocale === 1 ? 'Reset Application?' : '确认重置应用？')
-          .fontSize(20)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(this.theme().text)
-        Text(this.homeLocale === 1
-          ? 'All settings, history, favorites, drives, and caches will be erased.'
-          : '将清除所有配置、历史、收藏、网盘、应用列表与缓存，恢复默认状态。')
-          .fontSize(14)
-          .fontColor(this.theme().mutedText)
-          .margin({ top: 10 })
-        Row() {
-          Button(this.homeLocale === 1 ? 'Cancel' : '取消')
-            .height(38)
-            .layoutWeight(1)
-            .backgroundColor(this.theme().panelBg)
-            .fontColor(this.theme().text)
-            .onClick(() => this.confirmResetVisible = false)
-          Button(this.labels().resetApp)
-            .height(38)
-            .layoutWeight(1)
-            .margin({ left: 12 })
-            .backgroundColor(this.theme().primary)
-            .fontColor('#ffffff')
-            .onClick(() => this.resetAppConfirmed())
-        }
-        .width('100%')
-        .margin({ top: 18 })
-      }
-      .width(380)
-      .padding(22)
-      .backgroundColor(this.theme().cardBg)
-      .borderRadius(16)
-    }
-    .width('100%')
-    .height('100%')
-  }
-
-  @Builder
-  aboutDialog() {
-    Stack() {
-      Row()
-        .width('100%')
-        .height('100%')
-        .backgroundColor('#99000000')
-        .onClick(() => this.aboutVisible = false)
-
-      Column() {
-        Text('TVBox HarmonyOS')
-          .fontSize(20)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(this.theme().text)
-        Text(this.homeLocale === 1
-          ? 'HarmonyOS NEXT port aligned with takagen99/Box. Empty shell player with no built-in media sources.'
-          : '基于 takagen99/Box 复刻的鸿蒙 NEXT 客户端。本应用为空壳播放器，不内置任何影视或直播源，仅用于学习与技术研究。')
-          .fontSize(14)
-          .fontColor(this.theme().mutedText)
-          .margin({ top: 12 })
-        Button(this.homeLocale === 1 ? 'Close' : '关闭')
-          .height(38)
-          .width('100%')
-          .margin({ top: 18 })
-          .backgroundColor(this.theme().primary)
-          .fontColor('#ffffff')
-          .onClick(() => this.aboutVisible = false)
-      }
-      .width(400)
-      .padding(22)
-      .backgroundColor(this.theme().cardBg)
-      .borderRadius(16)
-    }
-    .width('100%')
-    .height('100%')
+    .onClick(() => onTap())
   }
 
   build() {
     Stack() {
+      AppBackdrop()
+
       Column() {
-        // Top Header (non-overlapping)
-        Row() {
-          Text('<')
-            .fontSize(24)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(this.theme().text)
-            .width(40)
-            .height(40)
-            .textAlign(TextAlign.Center)
-            .borderRadius(10)
-            .focusable(true)
-            .onClick(() => router.back())
-          Row()
-            .width(5)
-            .height(24)
-            .backgroundColor(this.theme().primary)
-            .borderRadius(3)
-            .margin({ left: 8 })
+        // --- Android `fragment_model.xml` Header ---
+        Row({ space: 10 }) {
+          Row() {
+            Image($r('app.media.v_back')).width(18).height(18).fillColor('#FFFFFF')
+          }
+          .width(34).height(34).justifyContent(FlexAlign.Center)
+          .backgroundColor('#55000000').borderRadius(17)
+          .onClick(() => router.back())
+
+          Row().width(4).height(24).backgroundColor(this.theme().primary).borderRadius(2)
           Text(this.labels().title)
-            .fontSize(26)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(this.theme().text)
-            .margin({ left: 10 })
-            .layoutWeight(1)
-          Text(this.status)
-            .fontSize(13)
-            .fontColor(this.theme().mutedText)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .fontSize(22).fontWeight(FontWeight.Bold).fontColor('#FFFFFF')
+          Blank()
+          if (this.status.length > 0) {
+            Text(this.status).fontSize(12).fontColor('#CCFFFFFF').maxLines(1)
+          }
         }
         .width('100%')
-        .height(60)
-        .padding({ left: 28, right: 28, top: 8 })
+        .padding({ left: 24, right: 24, top: 12, bottom: 8 })
         .alignItems(VerticalAlign.Center)
 
+        // --- Scrollable 2-Column Android Tile Grid (`fragment_model.xml`) ---
         Scroll() {
-          Column() {
-            // Config Card
-            Column() {
-              Text(this.labels().configUrl)
-                .fontSize(16)
-                .fontWeight(FontWeight.Bold)
-                .fontColor(this.theme().text)
-                .width('100%')
+          Column({ space: 8 }) {
+            // Row 0: Config URL (`llApi`) + History Icon (`llApiHistory`)
+            Row({ space: 8 }) {
               Row() {
-                TextInput({ text: this.apiUrl, placeholder: this.labels().configPlaceholder })
-                  .height(46)
-                  .fontSize(14)
-                  .fontColor(this.theme().text)
-                  .placeholderColor(this.theme().subtleText)
-                  .backgroundColor(this.theme().fieldBg)
-                  .borderRadius(10)
-                  .layoutWeight(1)
-                  .onChange((value: string) => this.apiUrl = value)
-                  .onSubmit(() => this.loadConfig())
-                Button(this.labels().history)
-                  .height(46)
-                  .margin({ left: 10 })
-                  .backgroundColor(this.theme().panelBg)
-                  .fontSize(14)
-                  .fontColor(this.theme().text)
-                  .onClick(() => this.togglePanel('apiHistory'))
+                Text('配置地址').fontSize(14).fontWeight(FontWeight.Medium).fontColor('#FFFFFF').margin({ right: 10 })
+                Text(this.apiUrl.length > 0 ? this.apiUrl : '点击输入数据源 / 直播 / EPG / 代理地址')
+                  .fontSize(13).fontColor(this.apiUrl.length > 0 ? '#E6FFFFFF' : '#99FFFFFF')
+                  .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
               }
-              .width('100%')
-              .margin({ top: 10 })
+              .height(44).layoutWeight(1).padding({ left: 14, right: 14 })
+              .backgroundColor('#803D3D3D').borderRadius(6).alignItems(VerticalAlign.Center)
+              .onClick(() => this.openApiDialog())
 
               Row() {
-                Button(this.labels().loadConfig)
-                  .height(40)
-                  .backgroundColor(this.theme().primary)
-                  .fontSize(14)
-                  .fontColor('#ffffff')
-                  .onClick(() => this.loadConfig())
-                Button(this.labels().clearCache)
-                  .height(40)
-                  .margin({ left: 10 })
-                  .backgroundColor(this.theme().panelBg)
-                  .fontSize(14)
-                  .fontColor(this.theme().text)
-                  .onClick(() => this.clearCache())
-                Button(`${this.labels().homeSource} (${this.sources.length})`)
-                  .height(40)
-                  .margin({ left: 10 })
-                  .backgroundColor(this.theme().panelBg)
-                  .fontSize(14)
-                  .fontColor(this.theme().text)
-                  .enabled(this.sources.length > 0)
-                  .onClick(() => this.togglePanel('homeSource'))
+                Image($r('app.media.hm_history')).width(22).height(22).fillColor('#FFFFFF')
               }
-              .width('100%')
-              .margin({ top: 10 })
+              .width(48).height(44).justifyContent(FlexAlign.Center)
+              .backgroundColor('#803D3D3D').borderRadius(6)
+              .onClick(() => this.openHistoryModal('数据源历史', HawkConfig.API_HISTORY, this.apiHistory))
+            }.width('100%')
 
-              if (this.panel === 'apiHistory') {
-                this.historyListPanel(HawkConfig.API_HISTORY, this.apiHistory, this.apiUrl, (item: string) => {
-                  this.apiUrl = item;
-                  this.panel = '';
-                  this.loadConfig();
-                })
-              }
-
-              if (this.panel === 'homeSource') {
-                Column() {
-                  ForEach(this.sources, (source: SourceBean) => {
-                    Row() {
-                      Text(source.name)
-                        .fontSize(14)
-                        .fontColor(this.theme().text)
-                        .layoutWeight(1)
-                      Text(`type=${source.type}`)
-                        .fontSize(12)
-                        .fontColor(this.theme().mutedText)
-                    }
-                    .width('100%')
-                    .height(40)
-                    .padding({ left: 12, right: 12 })
-                    .backgroundColor(source.key === this.homeApi ? this.theme().cardActiveBg : this.theme().fieldBg)
-                    .borderRadius(8)
-                    .margin({ bottom: 6 })
-                    .focusable(true)
-                    .onClick(() => this.selectHomeSource(source))
-                  }, (source: SourceBean) => source.key)
-                }
-                .width('100%')
-                .margin({ top: 8 })
-              }
-
-              Row() {
-                TextInput({ text: this.liveUrl, placeholder: this.labels().livePlaceholder })
-                  .height(44)
-                  .fontSize(13)
-                  .fontColor(this.theme().text)
-                  .placeholderColor(this.theme().subtleText)
-                  .backgroundColor(this.theme().fieldBg)
-                  .borderRadius(10)
-                  .layoutWeight(1)
-                  .onChange((value: string) => {
-                    this.liveUrl = value;
-                    this.putString(HawkConfig.LIVE_URL, value);
-                  })
-                  .onSubmit(async () => {
-                    this.liveHistory = await this.appendHistoryList(HawkConfig.LIVE_HISTORY, this.liveHistory, this.liveUrl);
-                  })
-                Button('L')
-                  .width(38)
-                  .height(44)
-                  .margin({ left: 6 })
-                  .backgroundColor(this.theme().panelBg)
-                  .fontSize(12)
-                  .fontColor(this.theme().text)
-                  .onClick(() => this.togglePanel('liveHistory'))
-
-                TextInput({ text: this.epgUrl, placeholder: this.labels().epgPlaceholder })
-                  .height(44)
-                  .fontSize(13)
-                  .fontColor(this.theme().text)
-                  .placeholderColor(this.theme().subtleText)
-                  .backgroundColor(this.theme().fieldBg)
-                  .borderRadius(10)
-                  .layoutWeight(1)
-                  .margin({ left: 10 })
-                  .onChange((value: string) => {
-                    this.epgUrl = value;
-                    this.putString(HawkConfig.EPG_URL, value);
-                  })
-                  .onSubmit(async () => {
-                    this.epgHistory = await this.appendHistoryList(HawkConfig.EPG_HISTORY, this.epgHistory, this.epgUrl);
-                  })
-                Button('E')
-                  .width(38)
-                  .height(44)
-                  .margin({ left: 6 })
-                  .backgroundColor(this.theme().panelBg)
-                  .fontSize(12)
-                  .fontColor(this.theme().text)
-                  .onClick(() => this.togglePanel('epgHistory'))
-
-                TextInput({ text: this.proxyServer, placeholder: this.labels().proxyPlaceholder })
-                  .height(44)
-                  .fontSize(13)
-                  .fontColor(this.theme().text)
-                  .placeholderColor(this.theme().subtleText)
-                  .backgroundColor(this.theme().fieldBg)
-                  .borderRadius(10)
-                  .layoutWeight(1)
-                  .margin({ left: 10 })
-                  .onChange((value: string) => {
-                    this.proxyServer = value;
-                    this.putString(HawkConfig.PROXY_SERVER, value);
-                  })
-              }
-              .width('100%')
-              .margin({ top: 10 })
-
-              if (this.panel === 'liveHistory') {
-                this.historyListPanel(HawkConfig.LIVE_HISTORY, this.liveHistory, this.liveUrl, (item: string) => {
-                  this.liveUrl = item;
-                  this.putString(HawkConfig.LIVE_URL, item);
-                  this.panel = '';
-                })
-              }
-              if (this.panel === 'epgHistory') {
-                this.historyListPanel(HawkConfig.EPG_HISTORY, this.epgHistory, this.epgUrl, (item: string) => {
-                  this.epgUrl = item;
-                  this.putString(HawkConfig.EPG_URL, item);
-                  this.panel = '';
-                })
-              }
-            }
-            .width('100%')
-            .padding(16)
-            .backgroundColor(this.theme().cardBg)
-            .borderRadius(14)
-
-            // Home Section
-            this.sectionTitle(this.labels().home)
+            // Section Headers side-by-side: 首页设置 | 播放设置
             Row({ space: 10 }) {
-              this.cell(this.labels().sourceDisplay, '', '', true, this.homeShowSource, '', (next: boolean) => {
-                this.homeShowSource = next;
-                this.putBoolean(HawkConfig.HOME_SHOW_SOURCE, next);
-              })
-              this.cell(this.labels().launchLive, '', '', true, this.homeDefaultShow, '', (next: boolean) => {
-                this.homeDefaultShow = next;
-                this.putBoolean(HawkConfig.HOME_DEFAULT_SHOW, next);
-              })
-            }
-            .width('100%')
+              Row({ space: 6 }) {
+                Image($r('app.media.set_hm')).width(18).height(18).fillColor('#FFFFFF')
+                Text('首页设置').fontSize(15).fontWeight(FontWeight.Bold).fontColor('#FFFFFF')
+              }.layoutWeight(1).padding({ top: 6 })
 
+              Row({ space: 6 }) {
+                Image($r('app.media.set_play')).width(18).height(18).fillColor('#FFFFFF')
+                Text('播放设置').fontSize(15).fontWeight(FontWeight.Bold).fontColor('#FFFFFF')
+              }.layoutWeight(1).padding({ top: 6 })
+            }.width('100%')
+
+            // Row 1: 数据源 | 详情页预览
             Row({ space: 10 }) {
-              this.cell(this.labels().recommendation, '', this.optionLabel(HomeRecOptions, this.homeRec), false, false, 'homeRec', () => {}, HomeRecOptions, this.homeRec, (index: number) => {
-                this.homeRec = index;
-                this.putNumber(HawkConfig.HOME_REC, index);
-              })
-              this.cell(this.labels().historyCount, '', this.homeNumLabel(), false, false, 'homeNum', () => {}, HomeNumValues.map((value: number) => `${value}条`), this.homeNum, (index: number) => {
-                this.homeNum = index;
-                this.putNumber(HawkConfig.HOME_NUM, index);
-              })
-            }
-            .width('100%')
-            .margin({ top: 8 })
-
-            Row({ space: 10 }) {
-              this.cell(this.labels().searchPosition, '', '', true, this.homeSearchPosition, '', (next: boolean) => {
-                this.homeSearchPosition = next;
-                this.putBoolean(HawkConfig.HOME_SEARCH_POSITION, next);
-              })
-              this.cell(this.labels().menuPosition, '', '', true, this.homeMenuPosition, '', (next: boolean) => {
-                this.homeMenuPosition = next;
-                this.putBoolean(HawkConfig.HOME_MENU_POSITION, next);
-              })
-            }
-            .width('100%')
-            .margin({ top: 8 })
-
-            Row({ space: 10 }) {
-              this.cell(this.labels().recStyle, '', '', true, this.homeRecStyle, '', (next: boolean) => {
-                this.homeRecStyle = next;
-                this.putBoolean(HawkConfig.HOME_REC_STYLE, next);
-              })
-              Row({ space: 8 }) {
-                Text(this.homeLocale === 1 ? 'Wallpaper' : '首页壁纸')
-                  .fontSize(15)
-                  .fontColor(this.theme().text)
-                  .layoutWeight(1)
-                Button(this.homeLocale === 1 ? 'Refresh' : '换一张')
-                  .height(32)
-                  .fontSize(12)
-                  .backgroundColor(this.theme().primary)
-                  .fontColor('#ffffff')
-                  .onClick(async () => {
-                    const base = apiConfigService.state.wallpaper;
-                    if (base.length > 0) {
-                      const sep = base.includes('?') ? '&' : '?';
-                      await this.putString(HawkConfig.PIC_IN, `${base}${sep}_t=${Date.now()}`);
-                      promptAction.showToast({ message: this.homeLocale === 1 ? 'Wallpaper refreshed' : '已刷新壁纸' });
-                    } else {
-                      promptAction.showToast({ message: this.homeLocale === 1 ? 'No wallpaper in config' : '当前配置未提供壁纸地址' });
-                    }
-                  })
-                Button(this.homeLocale === 1 ? 'Reset' : '恢复默认')
-                  .height(32)
-                  .fontSize(12)
-                  .backgroundColor(this.theme().panelBg)
-                  .fontColor(this.theme().text)
-                  .onClick(async () => {
-                    await this.putString(HawkConfig.PIC_IN, '');
-                    promptAction.showToast({ message: this.homeLocale === 1 ? 'Wallpaper reset' : '已恢复默认壁纸' });
-                  })
-              }
-              .height(54)
-              .layoutWeight(1)
-              .padding({ left: 16, right: 12 })
-              .backgroundColor(this.theme().cardBg)
-              .borderRadius(12)
-              .alignItems(VerticalAlign.Center)
-            }
-            .width('100%')
-            .margin({ top: 8 })
-
-            // Player Section
-            this.sectionTitle(this.labels().player)
-            Row({ space: 10 }) {
-              this.cell(this.labels().scale, '', this.optionLabel(ScaleOptions, this.playScale), false, false, 'playScale', () => {}, ScaleOptions, this.playScale, (index: number) => {
-                this.playScale = index;
-                this.putNumber(HawkConfig.PLAY_SCALE, index);
-              })
-              this.cell(this.labels().playerType, '', this.optionLabel(PlayerOptions, playerIndexByValue(this.playType)), false, false, 'playType', () => {}, PlayerOptions, playerIndexByValue(this.playType), (index: number) => {
-                this.playType = playerValueByIndex(index);
-                this.putNumber(HawkConfig.PLAY_TYPE, this.playType);
-              })
-            }
-            .width('100%')
-
-            Row({ space: 10 }) {
-              this.cell(this.labels().renderMode, '', this.optionLabel(RenderOptions, this.playRender), false, false, 'playRender', () => {}, RenderOptions, this.playRender, (index: number) => {
-                this.playRender = index;
-                this.putNumber(HawkConfig.PLAY_RENDER, index);
-              })
-              this.cell(this.labels().codec, '', this.ijkCodec, false, false, 'ijkCodec', () => {}, IjkCodecOptions, IjkCodecOptions.indexOf(this.ijkCodec), (index: number) => {
-                this.ijkCodec = IjkCodecOptions[index];
-                this.putString(HawkConfig.IJK_CODEC, this.ijkCodec);
-              })
-            }
-            .width('100%')
-            .margin({ top: 8 })
-
-            Row({ space: 10 }) {
-              this.cell(this.labels().backgroundPlay, '', this.optionLabel(BackgroundPlayOptions, this.backgroundPlay), false, false, 'bgPlay', () => {}, BackgroundPlayOptions, this.backgroundPlay, (index: number) => {
-                this.backgroundPlay = index;
-                this.putNumber(HawkConfig.BACKGROUND_PLAY_TYPE, index);
-              })
-              this.cell(this.labels().seekStep, '', `${this.playTimeStep}s`, false, false, 'timeStep', () => {}, ['5s', '10s', '15s', '30s'], [5, 10, 15, 30].indexOf(this.playTimeStep), (index: number) => {
-                this.playTimeStep = [5, 10, 15, 30][index];
-                this.putNumber(HawkConfig.PLAY_TIME_STEP, this.playTimeStep);
-              })
-            }
-            .width('100%')
-            .margin({ top: 8 })
-
-            Row({ space: 10 }) {
-              this.cell(this.labels().preview, '', '', true, this.showPreview, '', (next: boolean) => {
-                this.showPreview = next;
-                this.putBoolean(HawkConfig.SHOW_PREVIEW, next);
-              })
-              this.cell(this.labels().purify, '', '', true, this.videoPurify, '', (next: boolean) => {
-                this.videoPurify = next;
-                this.putBoolean(HawkConfig.VIDEO_PURIFY, next);
-              })
-            }
-            .width('100%')
-            .margin({ top: 8 })
-
-            // Live Section
-            this.sectionTitle(this.labels().live)
-            Row({ space: 10 }) {
-              this.cell(this.labels().reverseChannel, '', '', true, this.liveChannelReverse, '', (next: boolean) => {
-                this.liveChannelReverse = next;
-                this.putBoolean(HawkConfig.LIVE_CHANNEL_REVERSE, next);
-              })
-              this.cell(this.labels().crossGroup, '', '', true, this.liveCrossGroup, '', (next: boolean) => {
-                this.liveCrossGroup = next;
-                this.putBoolean(HawkConfig.LIVE_CROSS_GROUP, next);
-              })
-            }
-            .width('100%')
-
-            Row({ space: 10 }) {
-              this.cell(this.labels().showTime, '', '', true, this.liveShowTime, '', (next: boolean) => {
-                this.liveShowTime = next;
-                this.putBoolean(HawkConfig.LIVE_SHOW_TIME, next);
-              })
-              this.cell(this.labels().showNetSpeed, '', '', true, this.liveShowNetSpeed, '', (next: boolean) => {
-                this.liveShowNetSpeed = next;
-                this.putBoolean(HawkConfig.LIVE_SHOW_NET_SPEED, next);
-              })
-            }
-            .width('100%')
-            .margin({ top: 8 })
-
-            Row({ space: 10 }) {
-              this.cell(this.labels().skipPassword, '', '', true, this.liveSkipPassword, '', (next: boolean) => {
-                this.liveSkipPassword = next;
-                this.putBoolean(HawkConfig.LIVE_SKIP_PASSWORD, next);
-              })
-              this.cell(this.labels().liveTimeout, '', this.optionLabel(LiveTimeoutOptions, this.liveConnectTimeout), false, false, 'liveTimeout', () => {}, LiveTimeoutOptions, this.liveConnectTimeout, (index: number) => {
-                this.liveConnectTimeout = index;
-                this.putNumber(HawkConfig.LIVE_CONNECT_TIMEOUT, index);
-              })
-            }
-            .width('100%')
-            .margin({ top: 8 })
-
-            // System Section
-            this.sectionTitle(this.labels().system)
-            Row({ space: 10 }) {
-              this.cell(this.labels().searchView, '', this.optionLabel(SearchViewOptions, this.searchView), false, false, 'searchView', () => {}, SearchViewOptions, this.searchView, (index: number) => {
-                this.searchView = index;
-                this.putNumber(HawkConfig.SEARCH_VIEW, index);
-              })
-              this.cell(this.labels().fastSearch, '', '', true, this.fastSearchMode, '', (next: boolean) => {
-                this.fastSearchMode = next;
-                this.putBoolean(HawkConfig.FAST_SEARCH_MODE, next);
-              })
-            }
-            .width('100%')
-
-            Row({ space: 10 }) {
-              this.cell(this.labels().locale, '', this.optionLabel(LocaleOptions, this.homeLocale), false, false, 'locale', () => {}, LocaleOptions, this.homeLocale, (index: number) => {
-                this.homeLocale = index;
-                appearanceService.setLocale(index);
-                this.putNumber(HawkConfig.HOME_LOCALE, index);
-              })
-              this.cell(this.labels().theme, '', this.optionLabel(ThemeOptions, this.themeSelect), false, false, 'theme', () => {}, ThemeOptions, this.themeSelect, (index: number) => {
-                this.themeSelect = index;
-                appearanceService.setTheme(index);
-                this.putNumber(HawkConfig.THEME_SELECT, index);
-              })
-            }
-            .width('100%')
-            .margin({ top: 8 })
-
-            Row({ space: 10 }) {
-              this.cell(this.labels().dns, '', this.optionLabel(DnsOptions, this.dohUrl), false, false, 'dns', () => {}, DnsOptions, this.dohUrl, (index: number) => {
-                this.dohUrl = index;
-                this.putNumber(HawkConfig.DOH_URL, index);
-              })
-              this.cell(this.labels().sniffWebView, '', '', true, this.parseWebView, '', (next: boolean) => {
-                this.parseWebView = next;
-                this.putBoolean(HawkConfig.PARSE_WEBVIEW, next);
-              })
-            }
-            .width('100%')
-            .margin({ top: 8 })
-
-            Row({ space: 10 }) {
-              this.cell(this.labels().debug, '', '', true, this.debugOpen, '', (next: boolean) => {
-                this.debugOpen = next;
-                this.putBoolean(HawkConfig.DEBUG_OPEN, next);
-              })
-              Row() {
-                Text(this.homeLocale === 1 ? 'About' : '关于')
-                  .fontSize(15)
-                  .fontColor(this.theme().text)
-                  .layoutWeight(1)
-                Text('>')
-                  .fontSize(16)
-                  .fontColor(this.theme().subtleText)
-              }
-              .height(54)
-              .layoutWeight(1)
-              .padding({ left: 16, right: 16 })
-              .backgroundColor(this.theme().cardBg)
-              .borderRadius(12)
-              .focusable(true)
-              .onClick(() => this.aboutVisible = true)
-            }
-            .width('100%')
-            .margin({ top: 8 })
-
-            // Data & Backup Section
-            this.sectionTitle(this.labels().data)
-            Row({ space: 10 }) {
-              Button(this.labels().clearWatchHistory)
-                .height(40)
-                .backgroundColor(this.theme().panelBg)
-                .fontSize(14)
-                .fontColor(this.theme().text)
-                .onClick(() => this.clearHistoryRecords())
-              Button(this.labels().clearSearchHistory)
-                .height(40)
-                .backgroundColor(this.theme().panelBg)
-                .fontSize(14)
-                .fontColor(this.theme().text)
-                .onClick(() => this.clearSearchRecords())
-              Button(this.labels().backup)
-                .height(40)
-                .backgroundColor(this.theme().panelBg)
-                .fontSize(14)
-                .fontColor(this.theme().text)
-                .onClick(() => this.createBackup())
-              Button(this.labels().restore)
-                .height(40)
-                .backgroundColor(this.theme().panelBg)
-                .fontSize(14)
-                .fontColor(this.theme().text)
-                .onClick(() => this.togglePanel('backupList'))
-              Button(this.labels().resetApp)
-                .height(40)
-                .backgroundColor(this.theme().primary)
-                .fontSize(14)
-                .fontColor('#ffffff')
-                .onClick(() => this.confirmResetVisible = true)
-            }
-            .width('100%')
-
-            if (this.panel === 'backupList') {
-              Column() {
-                if (this.backupList.length === 0) {
-                  Text(this.labels().noBackup)
-                    .fontSize(13)
-                    .fontColor(this.theme().mutedText)
-                    .padding({ top: 8, bottom: 8 })
+              this.settingTile('数据源', this.homeSourceName(), () => {
+                if (this.sources.length === 0) {
+                  promptAction.showToast({ message: '请先加载数据源配置' });
                 } else {
-                  ForEach(this.backupList, (item: string) => {
-                    Row() {
-                      Text(item)
-                        .fontSize(13)
-                        .fontColor(this.theme().text)
-                        .layoutWeight(1)
-                        .maxLines(1)
-                        .textOverflow({ overflow: TextOverflow.Ellipsis })
-                      Button(this.labels().restore)
-                        .height(30)
-                        .fontSize(12)
-                        .margin({ right: 8 })
-                        .backgroundColor(this.theme().panelBg)
-                        .fontColor(this.theme().text)
-                        .onClick(() => this.restoreBackup(item))
-                      Button(this.homeLocale === 1 ? 'Delete' : '删除')
-                        .height(30)
-                        .fontSize(12)
-                        .backgroundColor(this.theme().primary)
-                        .fontColor('#ffffff')
-                        .onClick(() => this.deleteBackupEntry(item))
-                    }
-                    .width('100%')
-                    .padding({ top: 6, bottom: 6 })
-                  }, (item: string) => item)
+                  this.sourceModalVisible = true;
                 }
-              }
-              .width('100%')
-              .margin({ top: 8 })
-            }
-            Blank().height(32)
+              })
+              this.settingTile('详情页预览', this.showPreview ? '开' : '关', async () => {
+                this.showPreview = !this.showPreview;
+                await settingsStore.put(HawkConfig.SHOW_PREVIEW, this.showPreview);
+              })
+            }.width('100%')
+
+            // Row 2: [首页源展示 | 图标位置] | [画面比例 | 后台播放]
+            Row({ space: 10 }) {
+              Row({ space: 8 }) {
+                this.settingTile('首页源展示', this.homeShowSource ? '开' : '关', async () => {
+                  this.homeShowSource = !this.homeShowSource;
+                  await settingsStore.put(HawkConfig.HOME_SHOW_SOURCE, this.homeShowSource);
+                })
+                this.settingTile('图标位置', '', () => this.homeIconModalVisible = true)
+              }.layoutWeight(1)
+
+              Row({ space: 8 }) {
+                this.settingTile('画面比例', this.optionLabel(ScaleOptions, this.playScale), () => {
+                  this.showPicker('画面比例', ScaleOptions, this.playScale, async (idx: number) => {
+                    this.playScale = idx;
+                    await settingsStore.put(HawkConfig.PLAY_SCALE, idx);
+                  });
+                })
+                this.settingTile('后台播放', this.optionLabel(BackgroundPlayOptions, this.backgroundPlay), () => {
+                  this.showPicker('后台播放', BackgroundPlayOptions, this.backgroundPlay, async (idx: number) => {
+                    this.backgroundPlay = idx;
+                    await settingsStore.put(HawkConfig.BACKGROUND_PLAY_TYPE, idx);
+                  });
+                })
+              }.layoutWeight(1)
+            }.width('100%')
+
+            // Row 3: [首页推荐 | 历史条数] | [播放器 | 解码方式]
+            Row({ space: 10 }) {
+              Row({ space: 8 }) {
+                this.settingTile('首页推荐', this.optionLabel(HomeRecOptions, this.homeRec), () => {
+                  this.showPicker('首页推荐', HomeRecOptions, this.homeRec, async (idx: number) => {
+                    this.homeRec = idx;
+                    await settingsStore.put(HawkConfig.HOME_REC, idx);
+                  });
+                })
+                this.settingTile('历史条数', `${HomeNumValues[this.homeNum] || 20}条`, () => {
+                  this.showPicker('历史条数', HomeNumValues.map((n: number) => `${n}条`), this.homeNum, async (idx: number) => {
+                    this.homeNum = idx;
+                    await settingsStore.put(HawkConfig.HOME_NUM, idx);
+                  });
+                })
+              }.layoutWeight(1)
+
+              Row({ space: 8 }) {
+                this.settingTile('播放器', this.optionLabel(PlayerOptions, playerIndexByValue(this.playType)), () => {
+                  this.showPicker('播放器', PlayerOptions, playerIndexByValue(this.playType), async (idx: number) => {
+                    this.playType = playerValueByIndex(idx);
+                    await settingsStore.put(HawkConfig.PLAY_TYPE, this.playType);
+                  });
+                })
+                this.settingTile('解码设置', this.ijkCodec, () => {
+                  this.showPicker('解码设置', IjkCodecOptions, IjkCodecOptions.indexOf(this.ijkCodec), async (idx: number) => {
+                    this.ijkCodec = IjkCodecOptions[idx];
+                    await settingsStore.put(HawkConfig.IJK_CODEC, this.ijkCodec);
+                  });
+                })
+              }.layoutWeight(1)
+            }.width('100%')
+
+            // Row 4: [开机直达直播] | [视频去广告]
+            Row({ space: 10 }) {
+              this.settingTile('启动进入直播', this.homeDefaultShow ? '开' : '关', async () => {
+                this.homeDefaultShow = !this.homeDefaultShow;
+                await settingsStore.put(HawkConfig.HOME_DEFAULT_SHOW, this.homeDefaultShow);
+              })
+              this.settingTile('视频切片去广告', this.videoPurify ? '开' : '关', async () => {
+                this.videoPurify = !this.videoPurify;
+                await settingsStore.put(HawkConfig.VIDEO_PURIFY, this.videoPurify);
+              })
+            }.width('100%')
+
+            // Section Header: 系统设置
+            Row({ space: 6 }) {
+              Image($r('app.media.set_setting')).width(18).height(18).fillColor('#FFFFFF')
+              Text('系统设置').fontSize(15).fontWeight(FontWeight.Bold).fontColor('#FFFFFF')
+            }.width('100%').padding({ top: 8 })
+
+            // Row 5: [语言 | 主题] | [换壁纸 | 恢复壁纸]
+            Row({ space: 10 }) {
+              Row({ space: 8 }) {
+                this.settingTile('语言', this.optionLabel(LocaleOptions, this.homeLocale), () => {
+                  this.showPicker('界面语言', LocaleOptions, this.homeLocale, async (idx: number) => {
+                    this.homeLocale = idx;
+                    appearanceService.setLocale(idx);
+                    await settingsStore.put(HawkConfig.HOME_LOCALE, idx);
+                  });
+                })
+                this.settingTile('主题', this.optionLabel(ThemeOptions, this.themeSelect), () => {
+                  this.showPicker('主题颜色', ThemeOptions, this.themeSelect, async (idx: number) => {
+                    this.themeSelect = idx;
+                    appearanceService.setTheme(idx);
+                    await settingsStore.put(HawkConfig.THEME_SELECT, idx);
+                  });
+                })
+              }.layoutWeight(1)
+
+              Row({ space: 8 }) {
+                this.settingTile('换壁纸', '', async () => {
+                  const base = apiConfigService.state.wallpaper;
+                  if (base.length > 0) {
+                    const sep = base.includes('?') ? '&' : '?';
+                    await settingsStore.put(HawkConfig.PIC_IN, `${base}${sep}_t=${Date.now()}`);
+                    promptAction.showToast({ message: '已刷新壁纸' });
+                  } else {
+                    promptAction.showToast({ message: '当前配置未提供壁纸地址' });
+                  }
+                })
+                this.settingTile('恢复壁纸', '', async () => {
+                  await settingsStore.put(HawkConfig.PIC_IN, '');
+                  promptAction.showToast({ message: '已恢复默认壁纸' });
+                })
+              }.layoutWeight(1)
+            }.width('100%')
+
+            // Row 6: [渲染方式] | [搜索展示]
+            Row({ space: 10 }) {
+              this.settingTile('渲染方式', this.optionLabel(RenderOptions, this.playRender), () => {
+                this.showPicker('渲染方式', RenderOptions, this.playRender, async (idx: number) => {
+                  this.playRender = idx;
+                  await settingsStore.put(HawkConfig.PLAY_RENDER, idx);
+                });
+              })
+              this.settingTile('搜索展示', this.optionLabel(SearchViewOptions, this.searchView), () => {
+                this.showPicker('搜索展示', SearchViewOptions, this.searchView, async (idx: number) => {
+                  this.searchView = idx;
+                  await settingsStore.put(HawkConfig.SEARCH_VIEW, idx);
+                });
+              })
+            }.width('100%')
+
+            // Row 7: [嗅探内核] | [安全DNS]
+            Row({ space: 10 }) {
+              this.settingTile('嗅探内核', this.parseWebView ? '系统自带' : '关闭', async () => {
+                this.parseWebView = !this.parseWebView;
+                await settingsStore.put(HawkConfig.PARSE_WEBVIEW, this.parseWebView);
+              })
+              this.settingTile('安全DNS', this.optionLabel(DnsOptions, this.dohUrl), () => {
+                this.showPicker('安全 DNS (DoH)', DnsOptions, this.dohUrl, async (idx: number) => {
+                  this.dohUrl = idx;
+                  await settingsStore.put(HawkConfig.DOH_URL, idx);
+                });
+              })
+            }.width('100%')
+
+            // Row 8: [备份还原 | 重置] | [快速搜索 | 关于]
+            Row({ space: 10 }) {
+              Row({ space: 8 }) {
+                this.settingTile('备份还原', '', () => {
+                  this.backupList = settingsStore.listBackups();
+                  this.backupModalVisible = true;
+                })
+                this.settingTile('重置', '', () => this.resetModalVisible = true)
+              }.layoutWeight(1)
+
+              Row({ space: 8 }) {
+                this.settingTile('快速搜索', this.fastSearchMode ? '开' : '关', async () => {
+                  this.fastSearchMode = !this.fastSearchMode;
+                  await settingsStore.put(HawkConfig.FAST_SEARCH_MODE, this.fastSearchMode);
+                })
+                this.settingTile('关于', '', () => this.aboutModalVisible = true)
+              }.layoutWeight(1)
+            }.width('100%')
+
+            // Row 9: Live & Debug settings
+            Row({ space: 10 }) {
+              Row({ space: 8 }) {
+                this.settingTile('换台反转', this.liveChannelReverse ? '开' : '关', async () => {
+                  this.liveChannelReverse = !this.liveChannelReverse;
+                  await settingsStore.put(HawkConfig.LIVE_CHANNEL_REVERSE, this.liveChannelReverse);
+                })
+                this.settingTile('跨分组换台', this.liveCrossGroup ? '开' : '关', async () => {
+                  this.liveCrossGroup = !this.liveCrossGroup;
+                  await settingsStore.put(HawkConfig.LIVE_CROSS_GROUP, this.liveCrossGroup);
+                })
+              }.layoutWeight(1)
+
+              Row({ space: 8 }) {
+                this.settingTile('超时换源', this.optionLabel(LiveTimeoutOptions, this.liveConnectTimeout), () => {
+                  this.showPicker('直播超时换源', LiveTimeoutOptions, this.liveConnectTimeout, async (idx: number) => {
+                    this.liveConnectTimeout = idx;
+                    await settingsStore.put(HawkConfig.LIVE_CONNECT_TIMEOUT, idx);
+                  });
+                })
+                this.settingTile('调试模式', this.debugOpen ? '开' : '关', async () => {
+                  this.debugOpen = !this.debugOpen;
+                  await settingsStore.put(HawkConfig.DEBUG_OPEN, this.debugOpen);
+                })
+              }.layoutWeight(1)
+            }.width('100%')
+
+            // Row 10: Live indicators & data cleanup
+            Row({ space: 10 }) {
+              Row({ space: 8 }) {
+                this.settingTile('直播时间', this.liveShowTime ? '开' : '关', async () => {
+                  this.liveShowTime = !this.liveShowTime;
+                  await settingsStore.put(HawkConfig.LIVE_SHOW_TIME, this.liveShowTime);
+                })
+                this.settingTile('跳过加密', this.liveSkipPassword ? '开' : '关', async () => {
+                  this.liveSkipPassword = !this.liveSkipPassword;
+                  await settingsStore.put(HawkConfig.LIVE_SKIP_PASSWORD, this.liveSkipPassword);
+                })
+              }.layoutWeight(1)
+
+              Row({ space: 8 }) {
+                this.settingTile('清观看历史', '', () => {
+                  vodDataStore.deleteVodRecordAll();
+                  promptAction.showToast({ message: '已清空观看历史' });
+                })
+                this.settingTile('清搜索历史', '', () => {
+                  vodDataStore.clearSearchKeywords();
+                  promptAction.showToast({ message: '已清空搜索历史' });
+                })
+              }.layoutWeight(1)
+            }.width('100%')
           }
-          .width('100%')
+          .padding({ left: 24, right: 24, bottom: 20 })
         }
-        .padding({ left: 28, right: 28 })
         .layoutWeight(1)
+        .width('100%')
       }
       .width('100%')
       .height('100%')
 
+      // --- Modal 1: Exact Android `ApiDialog` (`dialog_api.xml`) ---
+      if (this.apiDialogVisible) {
+        Stack({ alignContent: Alignment.Center }) {
+          Column().width('100%').height('100%').backgroundColor('#80000000').onClick(() => this.apiDialogVisible = false)
+
+          Row({ space: 16 }) {
+            // Left: QRCode for phone push
+            Column({ space: 8 }) {
+              Column() {
+                QRCode(localServerService.getLanUrl())
+                  .width(152).height(152).color('#000000').backgroundColor('#FFFFFF')
+              }.padding(8).backgroundColor('#FFFFFF').borderRadius(8)
+              Text(localServerService.getLanUrl())
+                .fontSize(11).fontColor('#E6FFFFFF').textAlign(TextAlign.Center)
+            }
+            .width(176).justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center)
+
+            // Right: 4 inputs + 3 history icons + actions
+            Column({ space: 8 }) {
+              Text('配置数据源与直播地址（支持手机扫码推送）')
+                .fontSize(15).fontWeight(FontWeight.Bold).fontColor('#FFFFFF').width('100%')
+
+              Row({ space: 6 }) {
+                TextInput({ text: this.draftApiUrl, placeholder: '1. 请输入数据源地址' })
+                  .height(38).layoutWeight(1).fontSize(13).fontColor('#FFFFFF').placeholderColor('#80FFFFFF')
+                  .backgroundColor('#66000000').borderRadius(6)
+                  .onChange((v: string) => this.draftApiUrl = v)
+                Row() { Image($r('app.media.hm_history')).width(18).height(18).fillColor('#FFFFFF') }
+                  .width(42).height(38).justifyContent(FlexAlign.Center).backgroundColor('#803D3D3D').borderRadius(6)
+                  .onClick(() => this.openHistoryModal('数据源历史', HawkConfig.API_HISTORY, this.apiHistory))
+              }.width('100%')
+
+              Row({ space: 6 }) {
+                TextInput({ text: this.draftLiveUrl, placeholder: '2. 请输入直播源地址 (可选)' })
+                  .height(38).layoutWeight(1).fontSize(13).fontColor('#FFFFFF').placeholderColor('#80FFFFFF')
+                  .backgroundColor('#66000000').borderRadius(6)
+                  .onChange((v: string) => this.draftLiveUrl = v)
+                Row() { Image($r('app.media.hm_history')).width(18).height(18).fillColor('#FFFFFF') }
+                  .width(42).height(38).justifyContent(FlexAlign.Center).backgroundColor('#803D3D3D').borderRadius(6)
+                  .onClick(() => this.openHistoryModal('直播源历史', HawkConfig.LIVE_HISTORY, this.liveHistory))
+              }.width('100%')
+
+              Row({ space: 6 }) {
+                TextInput({ text: this.draftEpgUrl, placeholder: '3. 请输入直播 EPG 地址 (可选)' })
+                  .height(38).layoutWeight(1).fontSize(13).fontColor('#FFFFFF').placeholderColor('#80FFFFFF')
+                  .backgroundColor('#66000000').borderRadius(6)
+                  .onChange((v: string) => this.draftEpgUrl = v)
+                Row() { Image($r('app.media.hm_history')).width(18).height(18).fillColor('#FFFFFF') }
+                  .width(42).height(38).justifyContent(FlexAlign.Center).backgroundColor('#803D3D3D').borderRadius(6)
+                  .onClick(() => this.openHistoryModal('EPG 历史', HawkConfig.EPG_HISTORY, this.epgHistory))
+              }.width('100%')
+
+              TextInput({ text: this.draftProxyServer, placeholder: '4. 代理服务器 host:port (可选)' })
+                .height(38).width('100%').fontSize(13).fontColor('#FFFFFF').placeholderColor('#80FFFFFF')
+                .backgroundColor('#66000000').borderRadius(6)
+                .onChange((v: string) => this.draftProxyServer = v)
+
+              Row({ space: 10 }) {
+                Button('清配置缓存')
+                  .height(36).layoutWeight(1).backgroundColor('#803D3D3D').fontColor('#FFFFFF')
+                  .onClick(() => {
+                    apiConfigService.clearConfigCache(this.apiUrl);
+                    promptAction.showToast({ message: '已清除配置缓存' });
+                  })
+                Button('取消')
+                  .height(36).width(76).backgroundColor('#803D3D3D').fontColor('#FFFFFF')
+                  .onClick(() => this.apiDialogVisible = false)
+                Button('确定')
+                  .height(36).width(96).backgroundColor(this.theme().primary).fontColor('#FFFFFF')
+                  .onClick(() => this.submitApiDialog())
+              }.width('100%').margin({ top: 4 })
+            }
+            .layoutWeight(1)
+          }
+          .width('82%').padding(20)
+          .backgroundColor(this.theme().dialogBg).borderRadius(12).border({ width: 1, color: '#33FFFFFF' })
+        }.width('100%').height('100%')
+      }
+
+      // --- Modal 2: Generic Option Picker (`dialog_select.xml`) ---
       if (this.pickVisible) {
-        this.renderPicker()
+        Stack({ alignContent: Alignment.Center }) {
+          Column().width('100%').height('100%').backgroundColor('#80000000').onClick(() => this.pickVisible = false)
+          Column({ space: 10 }) {
+            Text(this.pickTitle).fontSize(17).fontWeight(FontWeight.Bold).fontColor('#FFFFFF').width('100%')
+            List({ space: 6 }) {
+              ForEach(this.pickOptions, (opt: string, idx: number) => {
+                ListItem() {
+                  Text(opt)
+                    .width('100%').height(38).fontSize(14).fontColor('#FFFFFF').textAlign(TextAlign.Center)
+                    .backgroundColor(this.pickSelected === idx ? this.theme().primary70 : '#803D3D3D')
+                    .borderRadius(8)
+                    .border(this.pickSelected === idx ? { width: 1.5, color: '#FFFFFF' } : { width: 0 })
+                    .onClick(() => {
+                      this.pickVisible = false;
+                      this.pickAction(idx);
+                    })
+                }
+              }, (opt: string, idx: number) => `${opt}_${idx}`)
+            }.width('100%').constraintSize({ maxHeight: 240 })
+          }
+          .width('44%').padding(18)
+          .backgroundColor(this.theme().dialogBg).borderRadius(12).border({ width: 1, color: '#33FFFFFF' })
+        }.width('100%').height('100%')
       }
 
-      if (this.confirmResetVisible) {
-        this.confirmResetDialog()
+      // --- Modal 3: Home Source Selector ---
+      if (this.sourceModalVisible) {
+        Stack({ alignContent: Alignment.Center }) {
+          Column().width('100%').height('100%').backgroundColor('#80000000').onClick(() => this.sourceModalVisible = false)
+          Column({ space: 10 }) {
+            Text(`选择首页数据源 (${this.sources.length})`).fontSize(17).fontWeight(FontWeight.Bold).fontColor('#FFFFFF').width('100%')
+            Grid() {
+              ForEach(this.sources, (s: SourceBean) => {
+                GridItem() {
+                  Text(s.name)
+                    .width('100%').height(36).fontSize(13).fontColor('#FFFFFF').textAlign(TextAlign.Center)
+                    .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).padding({ left: 8, right: 8 })
+                    .backgroundColor(s.key === this.homeApi ? this.theme().primary70 : '#803D3D3D')
+                    .borderRadius(8)
+                    .border(s.key === this.homeApi ? { width: 1.5, color: '#FFFFFF' } : { width: 0 })
+                    .onClick(async () => {
+                      await apiConfigService.setHomeSource(s);
+                      this.homeApi = s.key;
+                      this.sourceModalVisible = false;
+                      promptAction.showToast({ message: `已切换首页源：${s.name}` });
+                    })
+                }
+              }, (s: SourceBean) => s.key)
+            }.columnsTemplate('1fr 1fr 1fr').columnsGap(8).rowsGap(8).width('100%').layoutWeight(1)
+          }
+          .width('70%').height('74%').padding(18)
+          .backgroundColor(this.theme().dialogBg).borderRadius(12).border({ width: 1, color: '#33FFFFFF' })
+        }.width('100%').height('100%')
       }
 
-      if (this.aboutVisible) {
-        this.aboutDialog()
+      // --- Modal 4: URL History List (`dialog_api_history.xml`) ---
+      if (this.historyModalVisible) {
+        Stack({ alignContent: Alignment.Center }) {
+          Column().width('100%').height('100%').backgroundColor('#80000000').onClick(() => this.historyModalVisible = false)
+          Column({ space: 10 }) {
+            Text(this.historyModalTitle).fontSize(17).fontWeight(FontWeight.Bold).fontColor('#FFFFFF').width('100%')
+            if (this.historyModalItems.length === 0) {
+              Text('暂无历史记录').fontSize(13).fontColor('#99FFFFFF').padding(20)
+            } else {
+              List({ space: 6 }) {
+                ForEach(this.historyModalItems, (item: string) => {
+                  ListItem() {
+                    Row({ space: 8 }) {
+                      Text(item).fontSize(13).fontColor('#FFFFFF').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+                        .onClick(() => this.selectHistoryItem(item))
+                      Image($r('app.media.icon_delete')).width(18).height(18).fillColor('#FCA5A5')
+                        .onClick(() => this.deleteHistoryItem(item))
+                    }
+                    .width('100%').padding({ left: 10, right: 10, top: 8, bottom: 8 })
+                    .backgroundColor('#803D3D3D').borderRadius(6)
+                  }
+                }, (item: string) => item)
+              }.width('100%').constraintSize({ maxHeight: 240 })
+            }
+          }
+          .width('64%').padding(18)
+          .backgroundColor(this.theme().dialogBg).borderRadius(12).border({ width: 1, color: '#33FFFFFF' })
+        }.width('100%').height('100%')
+      }
+
+      // --- Modal 5: Home Icon Position (`dialog_homeoption.xml`) ---
+      if (this.homeIconModalVisible) {
+        Stack({ alignContent: Alignment.Center }) {
+          Column().width('100%').height('100%').backgroundColor('#80000000').onClick(() => this.homeIconModalVisible = false)
+          Column({ space: 12 }) {
+            Text('首页图标位置').fontSize(17).fontWeight(FontWeight.Bold).fontColor('#FFFFFF').width('100%')
+            Row() {
+              Text('搜索按钮位置').fontSize(14).fontColor('#FFFFFF').layoutWeight(1)
+              Button(this.homeSearchPosition ? '顶部栏' : '功能栏')
+                .height(34).backgroundColor(this.theme().primary70).fontColor('#FFFFFF')
+                .onClick(async () => {
+                  this.homeSearchPosition = !this.homeSearchPosition;
+                  await settingsStore.put(HawkConfig.HOME_SEARCH_POSITION, this.homeSearchPosition);
+                })
+            }.width('100%')
+            Row() {
+              Text('设置按钮位置').fontSize(14).fontColor('#FFFFFF').layoutWeight(1)
+              Button(this.homeMenuPosition ? '顶部栏' : '功能栏')
+                .height(34).backgroundColor(this.theme().primary70).fontColor('#FFFFFF')
+                .onClick(async () => {
+                  this.homeMenuPosition = !this.homeMenuPosition;
+                  await settingsStore.put(HawkConfig.HOME_MENU_POSITION, this.homeMenuPosition);
+                })
+            }.width('100%')
+            Button('完成').height(36).width('100%').backgroundColor('#803D3D3D').fontColor('#FFFFFF')
+              .onClick(() => this.homeIconModalVisible = false)
+          }
+          .width('44%').padding(20)
+          .backgroundColor(this.theme().dialogBg).borderRadius(12).border({ width: 1, color: '#33FFFFFF' })
+        }.width('100%').height('100%')
+      }
+
+      // --- Modal 6: Backup & Restore (`dialog_backup.xml`) ---
+      if (this.backupModalVisible) {
+        Stack({ alignContent: Alignment.Center }) {
+          Column().width('100%').height('100%').backgroundColor('#80000000').onClick(() => this.backupModalVisible = false)
+          Column({ space: 10 }) {
+            Row() {
+              Text('数据备份与还原').fontSize(17).fontWeight(FontWeight.Bold).fontColor('#FFFFFF').layoutWeight(1)
+              Button('立即备份').height(32).fontSize(12).backgroundColor(this.theme().primary).fontColor('#FFFFFF')
+                .onClick(async () => {
+                  const name = await settingsStore.createBackup();
+                  this.backupList = settingsStore.listBackups();
+                  promptAction.showToast({ message: name.length > 0 ? `已创建备份 ${name}` : '备份失败' });
+                })
+            }.width('100%')
+            List({ space: 6 }) {
+              ForEach(this.backupList, (b: string) => {
+                ListItem() {
+                  Row({ space: 8 }) {
+                    Text(b).fontSize(13).fontColor('#FFFFFF').layoutWeight(1).maxLines(1)
+                    Button('还原').height(28).fontSize(12).backgroundColor(this.theme().primary70).fontColor('#FFFFFF')
+                      .onClick(async () => {
+                        const ok = await settingsStore.restoreBackup(b);
+                        if (ok) {
+                          apiConfigService.resetState();
+                          this.backupModalVisible = false;
+                          await this.initPage();
+                          promptAction.showToast({ message: '备份已还原' });
+                        }
+                      })
+                    Button('删除').height(28).fontSize(12).backgroundColor('#803D3D3D').fontColor('#FCA5A5')
+                      .onClick(() => {
+                        settingsStore.deleteBackup(b);
+                        this.backupList = settingsStore.listBackups();
+                      })
+                  }.width('100%').padding(8).backgroundColor('#803D3D3D').borderRadius(6)
+                }
+              }, (b: string) => b)
+            }.width('100%').constraintSize({ maxHeight: 210 })
+          }
+          .width('62%').padding(18)
+          .backgroundColor(this.theme().dialogBg).borderRadius(12).border({ width: 1, color: '#33FFFFFF' })
+        }.width('100%').height('100%')
+      }
+
+      // --- Modal 7: Reset Confirm (`dialog_reset.xml`) ---
+      if (this.resetModalVisible) {
+        Stack({ alignContent: Alignment.Center }) {
+          Column().width('100%').height('100%').backgroundColor('#80000000').onClick(() => this.resetModalVisible = false)
+          Column({ space: 14 }) {
+            Text('重置应用').fontSize(17).fontWeight(FontWeight.Bold).fontColor('#FFFFFF')
+            Text('将清空全部配置、历史、收藏、缓存与设置并恢复默认值，是否继续？').fontSize(13).fontColor('#CCFFFFFF')
+            Row({ space: 10 }) {
+              Button('取消').height(36).layoutWeight(1).backgroundColor('#803D3D3D').fontColor('#FFFFFF')
+                .onClick(() => this.resetModalVisible = false)
+              Button('确认重置').height(36).layoutWeight(1).backgroundColor(this.theme().primary).fontColor('#FFFFFF')
+                .onClick(() => this.resetAllConfirmed())
+            }.width('100%')
+          }
+          .width('44%').padding(20)
+          .backgroundColor(this.theme().dialogBg).borderRadius(12).border({ width: 1, color: '#33FFFFFF' })
+        }.width('100%').height('100%')
+      }
+
+      // --- Modal 8: About (`dialog_about.xml`) ---
+      if (this.aboutModalVisible) {
+        Stack({ alignContent: Alignment.Center }) {
+          Column().width('100%').height('100%').backgroundColor('#80000000').onClick(() => this.aboutModalVisible = false)
+          Column({ space: 10 }) {
+            Image($r('app.media.app_icon')).width(56).height(56).borderRadius(12)
+            Text('TVBox HarmonyOS').fontSize(18).fontWeight(FontWeight.Bold).fontColor('#FFFFFF')
+            Text('1:1 复刻 Android takagen99/Box').fontSize(13).fontColor('#CCFFFFFF')
+            Text(`QuickJS C++ NAPI JS 爬虫引擎 · 远程控制 ${localServerService.getLanUrl()}`)
+              .fontSize(12).fontColor('#99FFFFFF').textAlign(TextAlign.Center)
+            Button('关闭').height(34).width(120).backgroundColor(this.theme().primary).fontColor('#FFFFFF')
+              .onClick(() => this.aboutModalVisible = false)
+          }
+          .width('48%').padding(22).alignItems(HorizontalAlign.Center)
+          .backgroundColor(this.theme().dialogBg).borderRadius(12).border({ width: 1, color: '#33FFFFFF' })
+        }.width('100%').height('100%')
       }
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(this.theme().pageBg)
   }
 }

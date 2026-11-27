@@ -2,6 +2,8 @@ import router from '@ohos.router';
 import promptAction from '@ohos.promptAction';
 import { HawkConfig } from '../constants/HawkConfig';
 import { MovieSort, SortFilter, SortFilterValue, SourceBean, VodInfo } from '../models/TvBoxModels';
+import { AppBackdrop } from '../components/common/AppBackdrop';
+import { VodPosterCard } from '../components/common/VodPosterCard';
 import { apiConfigService } from '../services/ApiConfigService';
 import { appearanceService, CategoryLabels, ThemePalette } from '../services/AppearanceService';
 import { settingsStore } from '../services/SettingsStore';
@@ -9,26 +11,23 @@ import { sourceService } from '../services/SourceService';
 import { errorMessage } from '../utils/ErrorUtil';
 
 /**
- * Android `HomeActivity` category tab + `GridFragment` list.
- * Handles category switching, filter selection, paging and infinite scroll.
+ * Standalone Android `GridFragment` page with `AppBackdrop` + `VodPosterCard` + `dialog_grid_filter`.
  */
 @Entry
 @Component
 struct Category {
-  private loadSeq: number = 0;
-
   @State source: SourceBean | null = null;
   @State categories: MovieSort[] = [];
-  @State categoryIndex: number = 0;
+  @State selectedCategoryIndex: number = 0;
+  @State filterSelect: Record<string, string> = {};
+  @State filterDialogVisible: boolean = false;
   @State items: VodInfo[] = [];
   @State page: number = 1;
   @State pageCount: number = 1;
   @State loading: boolean = false;
   @State statusText: string = '';
-  @State filterVisible: boolean = false;
-  @State filterSelect: Record<string, string> = {};
-  @State thumbnailView: boolean = true;
   @State themeSelect: number = 0;
+  private requestSeq: number = 0;
 
   aboutToAppear(): void {
     this.initPage();
@@ -38,161 +37,67 @@ struct Category {
     await settingsStore.init(getContext(this));
     await appearanceService.init();
     this.themeSelect = await settingsStore.get<number>(HawkConfig.THEME_SELECT, 0);
-    this.thumbnailView = (await settingsStore.get<number>(HawkConfig.SEARCH_VIEW, 1)) === 1;
-    this.statusText = this.labels().loadingCategory;
-    if (Object.keys(apiConfigService.state.sourceBeanList).length === 0) {
-      try {
-        await apiConfigService.loadConfigFromSettings(true);
-      } catch (error) {
-        this.statusText = `${this.labels().configLoadFailedPrefix}${errorMessage(error as Error)}`;
-        return;
-      }
-    }
-    const rawParams = router.getParams();
-    const params = rawParams === undefined ? {} as Record<string, string> : rawParams as Record<string, string>;
-    const sourceKey = params['sourceKey'] === undefined ? '' : String(params['sourceKey']);
-    const typeId = params['typeId'] === undefined ? '' : String(params['typeId']);
+    const params = router.getParams() as Record<string, string> | undefined;
+    const requestedKey = params !== undefined && params['sourceKey'] !== undefined ? String(params['sourceKey']) : '';
+    const requestedTypeId = params !== undefined && params['typeId'] !== undefined ? String(params['typeId']) : '';
 
-    const source = sourceKey.length > 0
-      ? apiConfigService.state.sourceBeanList[sourceKey]
+    const src = requestedKey.length > 0
+      ? apiConfigService.state.sourceBeanList[requestedKey]
       : apiConfigService.state.homeSource;
-    if (source === undefined) {
-      this.statusText = this.labels().noSource;
+    if (src === undefined) {
+      this.statusText = '未找到数据源';
       return;
     }
-    this.source = source;
-
+    this.source = src;
     try {
-      const content = await sourceService.getHomeContent(source);
-      this.categories = this.adjustCategories(content.classes, source);
-      if (this.categories.length === 0) {
-        this.statusText = this.labels().noClasses;
-        return;
-      }
-      const requested = this.categories.findIndex((item: MovieSort) => item.sortId === typeId);
-      this.categoryIndex = requested >= 0 ? requested : 0;
-      await this.loadPage(1, true);
+      const home = await sourceService.getHomeContent(src);
+      this.categories = home.classes;
+      const foundIdx = requestedTypeId.length > 0
+        ? this.categories.findIndex((c: MovieSort) => c.sortId === requestedTypeId)
+        : 0;
+      this.selectedCategoryIndex = foundIdx >= 0 ? foundIdx : 0;
+      await this.loadPage(1, false);
     } catch (error) {
-      this.statusText = `${this.labels().loadFailedPrefix}${errorMessage(error as Error)}`;
+      this.statusText = `加载失败：${errorMessage(error)}`;
     }
-  }
-
-  private adjustCategories(raw: MovieSort[], source: SourceBean): MovieSort[] {
-    if (!source.categories || source.categories.length === 0) {
-      return raw;
-    }
-    const ordered: MovieSort[] = [];
-    for (const name of source.categories) {
-      const found = raw.find((c: MovieSort) => c.sortName === name);
-      if (found !== undefined) {
-        ordered.push(found);
-      }
-    }
-    return ordered.length > 0 ? ordered : raw;
-  }
-
-  activeFilterCount(): number {
-    return Object.keys(this.filterSelect).length;
   }
 
   currentCategory(): MovieSort | undefined {
-    return this.categoryIndex >= 0 && this.categoryIndex < this.categories.length
-      ? this.categories[this.categoryIndex]
-      : undefined;
+    if (this.selectedCategoryIndex < 0 || this.selectedCategoryIndex >= this.categories.length) {
+      return undefined;
+    }
+    return this.categories[this.selectedCategoryIndex];
   }
 
-  async selectCategory(index: number): Promise<void> {
-    if (index === this.categoryIndex || this.loading) {
+  async loadPage(targetPage: number, append: boolean): Promise<void> {
+    const cat = this.currentCategory();
+    if (this.source === null || cat === undefined) {
       return;
     }
-    this.categoryIndex = index;
-    this.filterSelect = {};
-    this.filterVisible = false;
-    await this.loadPage(1, true);
-  }
-
-  async selectFilter(filter: SortFilter, value: SortFilterValue): Promise<void> {
-    const clearing = this.filterSelect[filter.key] === value.value;
-    const next: Record<string, string> = {};
-    for (const key of Object.keys(this.filterSelect)) {
-      if (key !== filter.key) {
-        next[key] = this.filterSelect[key];
-      }
-    }
-    if (!clearing) {
-      next[filter.key] = value.value;
-    }
-    this.filterSelect = next;
-    await this.loadPage(1, true);
-  }
-
-  isFilterSelected(filter: SortFilter, value: SortFilterValue): boolean {
-    return this.filterSelect[filter.key] === value.value;
-  }
-
-  async loadPage(page: number, replace: boolean): Promise<void> {
-    const source = this.source;
-    const category = this.currentCategory();
-    if (source === null || category === undefined) {
-      return;
-    }
-    const seq = this.loadSeq + 1;
-    this.loadSeq = seq;
+    const seq = ++this.requestSeq;
     this.loading = true;
-    if (replace) {
+    if (!append) {
       this.items = [];
-      this.statusText = `${this.labels().loadingPrefix}${category.sortName}`;
     }
+    this.statusText = `${cat.sortName} · 第 ${targetPage} 页加载中...`;
     try {
-      const result = await sourceService.getCategoryList(source, category.sortId, page, this.filterSelect);
-      if (seq !== this.loadSeq) {
+      const res = await sourceService.getCategoryList(this.source, cat.sortId, targetPage, this.filterSelect);
+      if (seq !== this.requestSeq) {
         return;
       }
-      this.page = result.page > 0 ? result.page : page;
-      this.pageCount = result.pagecount > 0 ? result.pagecount : 1;
-      this.items = replace ? result.list : this.items.concat(result.list);
-      this.statusText = this.items.length === 0
-        ? this.labels().empty
-        : `${this.labels().pageStatusPrefix}${category.sortName}${this.labels().pageStatusMiddle}${this.page}/${this.pageCount}${this.labels().pageStatusCountMiddle}${this.items.length}${this.labels().pageStatusSuffix}`;
+      this.page = res.page > 0 ? res.page : targetPage;
+      this.pageCount = res.pagecount > 0 ? res.pagecount : this.page;
+      this.items = append ? this.items.concat(res.list) : res.list;
+      this.statusText = `${cat.sortName} · ${this.items.length} 条 (${this.page}/${this.pageCount})`;
     } catch (error) {
-      if (seq !== this.loadSeq) {
-        return;
+      if (seq === this.requestSeq) {
+        this.statusText = `加载失败：${errorMessage(error)}`;
       }
-      this.statusText = `${this.labels().loadFailedPrefix}${errorMessage(error as Error)}`;
     } finally {
-      if (seq === this.loadSeq) {
+      if (seq === this.requestSeq) {
         this.loading = false;
       }
     }
-  }
-
-  async loadNextPage(): Promise<void> {
-    if (this.loading) {
-      return;
-    }
-    if (this.page >= this.pageCount) {
-      if (this.items.length > 0) {
-        promptAction.showToast({ message: '没有更多了' });
-      }
-      return;
-    }
-    await this.loadPage(this.page + 1, false);
-  }
-
-  openVod(vod: VodInfo): void {
-    if (vod.id.startsWith('msearch:')) {
-      router.pushUrl({ url: 'pages/FastSearch', params: { keyword: vod.name } });
-      return;
-    }
-    const sourceKey = vod.sourceKey === undefined ? (this.source === null ? '' : this.source.key) : vod.sourceKey;
-    if (sourceKey.length === 0 || vod.id.length === 0) {
-      router.pushUrl({ url: 'pages/Search', params: { keyword: vod.name } });
-      return;
-    }
-    router.pushUrl({
-      url: 'pages/Detail',
-      params: { sourceKey, vodId: vod.id }
-    });
   }
 
   theme(): ThemePalette {
@@ -203,188 +108,208 @@ struct Category {
     return appearanceService.categoryLabels();
   }
 
-  @Builder
-  vodCard(vod: VodInfo) {
-    Column() {
-      if (vod.pic !== undefined && vod.pic.length > 0) {
-        Image(vod.pic)
-          .width('100%')
-          .layoutWeight(1)
-          .borderRadius(10)
-          .objectFit(ImageFit.Cover)
-          .alt($r('app.media.app_icon'))
-      } else {
-        Column() {
-          Text(this.labels().noCover).fontSize(14).fontColor(this.theme().subtleText)
-        }
-        .width('100%')
-        .layoutWeight(1)
-        .borderRadius(10)
-        .justifyContent(FlexAlign.Center)
-        .backgroundColor(this.theme().fieldBg)
+  selectFilter(key: string, val: string): void {
+    const next: Record<string, string> = {};
+    for (const k of Object.keys(this.filterSelect)) {
+      if (k !== key) {
+        next[k] = this.filterSelect[k];
       }
-      Text(vod.name)
-        .fontSize(14)
-        .fontColor(this.theme().text)
-        .width('100%')
-        .margin({ top: 8 })
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-      Text(vod.note === undefined ? '' : vod.note)
-        .fontSize(12)
-        .fontColor(this.theme().mutedText)
-        .width('100%')
-        .margin({ top: 2 })
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
     }
-    .width('100%')
-    .height('100%')
-    .padding(8)
-    .borderRadius(12)
-    .backgroundColor(this.theme().cardBg)
-    .focusable(true)
-    .onClick(() => this.openVod(vod))
-    .gesture(
-      LongPressGesture({ repeat: false })
-        .onAction(() => {
-          router.pushUrl({ url: 'pages/FastSearch', params: { keyword: vod.name } });
-        })
-    )
+    if (val.length > 0 && this.filterSelect[key] !== val) {
+      next[key] = val;
+    }
+    this.filterSelect = next;
   }
 
   build() {
-    Column() {
-      Row() {
-        Text(this.labels().back)
-          .fontSize(18)
-          .fontColor(this.theme().text)
-          .focusable(true)
-          .onClick(() => router.back())
-        Text(this.source === null ? this.labels().title : this.source.name)
-          .fontSize(24)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(this.theme().text)
-          .margin({ left: 24 })
-          .layoutWeight(1)
-        if (this.currentCategoryHasFilters()) {
-          Button(this.activeFilterCount() > 0
-            ? `${this.filterVisible ? this.labels().collapseFilters : this.labels().filters} (${this.activeFilterCount()})`
-            : (this.filterVisible ? this.labels().collapseFilters : this.labels().filters))
-            .height(36)
-            .margin({ right: 10 })
-            .backgroundColor(this.activeFilterCount() > 0 ? this.theme().primary : this.theme().panelBg)
-            .fontColor(this.theme().text)
-            .onClick(() => this.filterVisible = !this.filterVisible)
-        }
-        Text(this.statusText)
-          .fontSize(13)
-          .fontColor(this.theme().mutedText)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-      }
-      .width('100%')
-      .alignItems(VerticalAlign.Center)
+    Stack() {
+      AppBackdrop()
 
-      if (this.categories.length > 0) {
-        Scroll() {
+      Column() {
+        Row({ space: 10 }) {
           Row() {
-            ForEach(this.categories, (category: MovieSort, index: number) => {
-              Text(category.sortName)
-                .fontSize(15)
-                .fontColor(this.theme().text)
-                .padding({ left: 16, right: 16, top: 9, bottom: 9 })
-                .margin({ right: 10 })
-                .backgroundColor(this.categoryIndex === index ? this.theme().primary : this.theme().panelBg)
-                .borderRadius(16)
-                .focusable(true)
-                .onClick(() => this.selectCategory(index))
-            }, (category: MovieSort) => category.sortId)
+            Image($r('app.media.v_back'))
+              .width(20)
+              .height(20)
+              .fillColor('#FFFFFF')
           }
+          .width(34)
+          .height(34)
+          .justifyContent(FlexAlign.Center)
+          .backgroundColor('#55000000')
+          .borderRadius(17)
+          .onClick(() => router.back())
+
+          Row().width(4).height(22).backgroundColor(this.theme().primary).borderRadius(2)
+          Text(this.source !== null ? this.source.name : this.labels().title)
+            .fontSize(20)
+            .fontWeight(FontWeight.Bold)
+            .fontColor('#FFFFFF')
+          Blank()
+          Text(this.statusText)
+            .fontSize(12)
+            .fontColor('#CCFFFFFF')
+        }
+        .width('100%')
+        .padding({ left: 24, right: 24, top: 12, bottom: 6 })
+        .alignItems(VerticalAlign.Center)
+
+        Scroll() {
+          Row({ space: 8 }) {
+            ForEach(this.categories, (cat: MovieSort, idx: number) => {
+              Row({ space: 4 }) {
+                Text(cat.sortName)
+                  .fontSize(15)
+                  .fontWeight(this.selectedCategoryIndex === idx ? FontWeight.Bold : FontWeight.Normal)
+                  .fontColor(this.selectedCategoryIndex === idx ? '#FFFFFF' : '#B3FFFFFF')
+                if (cat.filters.length > 0 && this.selectedCategoryIndex === idx) {
+                  Image($r('app.media.icon_filter'))
+                    .width(14)
+                    .height(14)
+                    .fillColor(Object.keys(this.filterSelect).length > 0 ? this.theme().primary : '#FFFFFF')
+                }
+              }
+              .height(34)
+              .padding({ left: 14, right: 14 })
+              .backgroundColor(this.selectedCategoryIndex === idx ? this.theme().primary40 : Color.Transparent)
+              .borderRadius(17)
+              .border(this.selectedCategoryIndex === idx ? { width: 1.5, color: '#FFFFFF' } : { width: 0 })
+              .onClick(() => {
+                if (this.selectedCategoryIndex === idx) {
+                  if (cat.filters.length > 0) {
+                    this.filterDialogVisible = true;
+                  }
+                } else {
+                  this.selectedCategoryIndex = idx;
+                  this.filterSelect = {};
+                  this.loadPage(1, false);
+                }
+              })
+            }, (cat: MovieSort) => `${cat.sortId}_${cat.sortName}`)
+          }
+          .padding({ left: 24, right: 24 })
         }
         .scrollable(ScrollDirection.Horizontal)
+        .scrollBar(BarState.Off)
         .width('100%')
-        .margin({ top: 16 })
-      }
+        .height(40)
 
-      if (this.filterVisible) {
-        Column() {
-          ForEach(this.currentFilters(), (filter: SortFilter) => {
-            Column() {
-              Text(filter.name).fontSize(14).fontColor(this.theme().mutedText).width('100%')
-              Flex({ wrap: FlexWrap.Wrap }) {
-                ForEach(filter.values, (value: SortFilterValue) => {
-                  Text(value.name)
-                    .fontSize(13)
-                    .fontColor(this.theme().text)
-                    .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-                    .margin({ right: 8, top: 6 })
-                    .backgroundColor(this.isFilterSelected(filter, value) ? this.theme().primary : this.theme().panelBg)
-                    .borderRadius(8)
-                    .focusable(true)
-                    .onClick(() => this.selectFilter(filter, value))
-                }, (value: SortFilterValue) => `${filter.key}-${value.value}`)
-              }
-              .width('100%')
-            }
-            .width('100%')
-            .margin({ top: 10 })
-          }, (filter: SortFilter) => filter.key)
-        }
-        .width('100%')
-        .padding(14)
-        .margin({ top: 12 })
-        .backgroundColor(this.theme().cardBg)
-        .borderRadius(12)
-      }
-
-      if (this.items.length === 0 && !this.loading) {
-        Column() {
-          Text(this.statusText).fontSize(17).fontColor(this.theme().mutedText)
-        }
-        .width('100%')
-        .layoutWeight(1)
-        .justifyContent(FlexAlign.Center)
-      } else {
         Grid() {
-          ForEach(this.items, (vod: VodInfo) => {
+          ForEach(this.items, (vod: VodInfo, idx: number) => {
             GridItem() {
-              this.vodCard(vod)
+              VodPosterCard({
+                item: vod,
+                cardWidth: 0,
+                cardHeight: 176,
+                topBadge: vod.year !== undefined && vod.year > 0 ? `${vod.year}` : (vod.area || ''),
+                secondaryBadge: vod.lang || '',
+                accentColor: this.theme().primary,
+                onCardClick: () => {
+                  if (vod.id.startsWith('msearch:') || vod.id.length === 0) {
+                    router.pushUrl({ url: 'pages/FastSearch', params: { keyword: vod.name } });
+                    return;
+                  }
+                  router.pushUrl({
+                    url: 'pages/Detail',
+                    params: { sourceKey: this.source?.key || '', vodId: vod.id, vodName: vod.name, vodPic: vod.pic || '' }
+                  });
+                },
+                onCardLongPress: () => router.pushUrl({ url: 'pages/FastSearch', params: { keyword: vod.name } })
+              })
             }
-            .height(240)
-          }, (vod: VodInfo, index: number) => `${vod.sourceKey || ''}:${vod.id}:${index}`)
+          }, (vod: VodInfo, idx: number) => `cat_${vod.id}_${idx}`)
         }
         .columnsTemplate('1fr 1fr 1fr 1fr 1fr')
         .columnsGap(14)
         .rowsGap(14)
         .width('100%')
         .layoutWeight(1)
-        .margin({ top: 14 })
-        .onReachEnd(() => this.loadNextPage())
+        .padding({ left: 24, right: 24, top: 8, bottom: 16 })
+        .onReachEnd(() => {
+          if (!this.loading && this.page < this.pageCount) {
+            this.loadPage(this.page + 1, true);
+          } else if (!this.loading && this.items.length > 0) {
+            promptAction.showToast({ message: '没有更多内容了' });
+          }
+        })
       }
+      .width('100%')
+      .height('100%')
 
-      if (this.loading) {
-        Row() {
-          LoadingProgress().width(24).height(24).color(this.theme().primarySoft)
-          Text(this.labels().loading).fontSize(14).fontColor(this.theme().mutedText).margin({ left: 10 })
+      if (this.filterDialogVisible && this.currentCategory() !== undefined) {
+        Stack({ alignContent: Alignment.Center }) {
+          Column()
+            .width('100%')
+            .height('100%')
+            .backgroundColor('#80000000')
+            .onClick(() => this.filterDialogVisible = false)
+
+          Column() {
+            Row() {
+              Row().width(4).height(18).backgroundColor(this.theme().primary).borderRadius(2)
+              Text(`${this.currentCategory()!.sortName} · 筛选`)
+                .fontSize(16)
+                .fontWeight(FontWeight.Bold)
+                .fontColor('#FFFFFF')
+                .margin({ left: 8 })
+                .layoutWeight(1)
+              Button('重置')
+                .height(30).fontSize(12).backgroundColor('#803D3D3D').fontColor('#FFFFFF').margin({ right: 8 })
+                .onClick(() => {
+                  this.filterSelect = {};
+                  this.filterDialogVisible = false;
+                  this.loadPage(1, false);
+                })
+              Button('确定')
+                .height(30).fontSize(12).backgroundColor(this.theme().primary).fontColor('#FFFFFF')
+                .onClick(() => {
+                  this.filterDialogVisible = false;
+                  this.loadPage(1, false);
+                })
+            }
+            .width('100%')
+            .margin({ bottom: 12 })
+
+            Scroll() {
+              Column({ space: 10 }) {
+                ForEach(this.currentCategory()!.filters, (filter: SortFilter) => {
+                  Row({ space: 8 }) {
+                    Text(filter.name).fontSize(13).fontColor('#CCFFFFFF').width(64)
+                    Scroll() {
+                      Row({ space: 6 }) {
+                        ForEach(filter.values, (val: SortFilterValue) => {
+                          Text(val.name)
+                            .fontSize(12)
+                            .fontColor('#FFFFFF')
+                            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+                            .backgroundColor(this.filterSelect[filter.key] === val.value ? this.theme().primary70 : '#803D3D3D')
+                            .borderRadius(12)
+                            .onClick(() => this.selectFilter(filter.key, val.value))
+                        }, (val: SortFilterValue) => `${filter.key}_${val.value}`)
+                      }
+                    }
+                    .scrollable(ScrollDirection.Horizontal)
+                    .scrollBar(BarState.Off)
+                    .layoutWeight(1)
+                  }.width('100%')
+                }, (filter: SortFilter) => filter.key)
+              }
+            }
+            .layoutWeight(1)
+            .width('100%')
+          }
+          .width('76%')
+          .height('68%')
+          .padding(18)
+          .backgroundColor(this.theme().dialogBg)
+          .borderRadius(12)
+          .border({ width: 1, color: '#33FFFFFF' })
         }
         .width('100%')
-        .justifyContent(FlexAlign.Center)
-        .padding({ top: 8, bottom: 8 })
+        .height('100%')
       }
     }
     .width('100%')
     .height('100%')
-    .padding({ left: 40, right: 40, top: 30, bottom: 24 })
-    .backgroundColor(this.theme().pageBg)
-  }
-
-  currentFilters(): SortFilter[] {
-    const category = this.currentCategory();
-    return category === undefined ? [] : category.filters;
-  }
-
-  currentCategoryHasFilters(): boolean {
-    return this.currentFilters().length > 0;
   }
 }

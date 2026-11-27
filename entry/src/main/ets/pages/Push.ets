@@ -1,29 +1,31 @@
 import router from '@ohos.router';
-import pasteboard from '@ohos.pasteboard';
 import promptAction from '@ohos.promptAction';
+import pasteboard from '@ohos.pasteboard';
 import { HawkConfig } from '../constants/HawkConfig';
+import { AppBackdrop } from '../components/common/AppBackdrop';
 import { apiConfigService } from '../services/ApiConfigService';
 import { appearanceService, FeatureLabels, ThemePalette } from '../services/AppearanceService';
-import { HttpClient } from '../services/HttpClient';
 import { localServerService } from '../services/LocalServerService';
+import { pushService } from '../services/PushService';
 import { settingsStore } from '../services/SettingsStore';
 import { errorMessage } from '../utils/ErrorUtil';
 
+/**
+ * 1:1 Android `PushActivity` (`activity_push.xml`):
+ * - Full-bleed `AppBackdrop`
+ * - Centered large QRCode + LAN server address + "推送剪贴板内容" glass button
+ * - Collapsible Manual Play / LAN Push panel so direct input & outbound push stay accessible
+ */
 @Entry
 @Component
 struct Push {
-  private readonly httpClient: HttpClient = new HttpClient();
-
-  @State url: string = '';
-  @State remoteAddr: string = '';
+  @State lanUrl: string = '';
+  @State manualPanelOpen: boolean = false;
+  @State urlInput: string = '';
+  @State remoteHost: string = '';
   @State remotePort: string = '9978';
-  @State lanServerUrl: string = '';
   @State statusText: string = '';
-  @State sending: boolean = false;
-  @State hasPushAgent: boolean = false;
-  @State pushAgentText: string = '';
   @State themeSelect: number = 0;
-  @State localeSelect: number = 0;
 
   aboutToAppear(): void {
     this.initPage();
@@ -32,137 +34,12 @@ struct Push {
   async initPage(): Promise<void> {
     await settingsStore.init(getContext(this));
     await appearanceService.init();
-    await localServerService.start();
-    this.lanServerUrl = localServerService.getLanUrl();
     this.themeSelect = await settingsStore.get<number>(HawkConfig.THEME_SELECT, 0);
-    this.localeSelect = await settingsStore.get<number>(HawkConfig.HOME_LOCALE, 0);
-    this.statusText = this.labels().pushInitialStatus;
-    this.pushAgentText = this.labels().pushAgentUnloaded;
-    await this.ensureConfigLoaded();
-    this.remoteAddr = await settingsStore.get<string>(HawkConfig.PUSH_TO_ADDR, '');
-    this.remotePort = await settingsStore.get<string>(HawkConfig.PUSH_TO_PORT, '9978');
-    const rawParams = router.getParams();
-    if (rawParams !== undefined) {
-      const params = rawParams as Record<string, string>;
-      if (params['url'] !== undefined) {
-        this.url = String(params['url']);
-      }
-    }
-  }
-
-  async ensureConfigLoaded(): Promise<void> {
-    if (Object.keys(apiConfigService.state.sourceBeanList).length === 0) {
-      try {
-        await apiConfigService.loadConfigFromSettings(true);
-      } catch (_error) {
-      }
-    }
-    const pushAgent = apiConfigService.state.sourceBeanList['push_agent'];
-    if (pushAgent === undefined) {
-      this.hasPushAgent = false;
-      this.pushAgentText = this.labels().pushAgentMissing;
-      return;
-    }
-    this.hasPushAgent = pushAgent.type === 0 || pushAgent.type === 1 || pushAgent.type === 4 || pushAgent.type === 3;
-    this.pushAgentText = this.labels().pushAgentReady;
-  }
-
-  /** Android `PushActivity.pushLocal()`: read clipboard URL and play/push immediately. */
-  async pasteFromClipboard(): Promise<void> {
-    try {
-      const data = await pasteboard.getSystemPasteboard().getData();
-      const text = data.getPrimaryText();
-      if (text && text.trim().length > 0) {
-        this.url = text.trim();
-        promptAction.showToast({ message: this.localeSelect === 1 ? 'Pasted from clipboard' : '已从剪贴板读取地址' });
-      } else {
-        promptAction.showToast({ message: this.localeSelect === 1 ? 'Clipboard is empty' : '剪贴板为空' });
-      }
-    } catch (_error) {
-      promptAction.showToast({ message: this.localeSelect === 1 ? 'Clipboard unavailable' : '读取剪贴板失败' });
-    }
-  }
-
-  openPlay(): void {
-    const value = this.url.trim();
-    if (value.length === 0) {
-      this.statusText = this.labels().pushUrlEmpty;
-      return;
-    }
-    router.pushUrl({
-      url: 'pages/Play',
-      params: {
-        sourceKey: '',
-        vodId: value,
-        playFlag: 'push',
-        playIndex: '0',
-        playUrl: value,
-        rawUrl: value,
-        episodeName: this.labels().pushPlayName
-      }
-    });
-  }
-
-  openPushAgentDetail(): void {
-    const value = this.url.trim();
-    if (value.length === 0) {
-      this.statusText = this.labels().pushUrlEmpty;
-      return;
-    }
-    if (!this.hasPushAgent) {
-      this.statusText = this.pushAgentText;
-      return;
-    }
-    router.pushUrl({
-      url: 'pages/Detail',
-      params: {
-        sourceKey: 'push_agent',
-        vodId: value
-      }
-    });
-  }
-
-  async pushToRemote(): Promise<void> {
-    const value = this.url.trim();
-    const addr = this.remoteAddr.trim();
-    const port = this.remotePort.trim().length === 0 ? '9978' : this.remotePort.trim();
-    if (value.length === 0) {
-      this.statusText = this.labels().pushUrlEmpty;
-      return;
-    }
-    if (addr.length === 0) {
-      this.statusText = this.labels().remoteAddrEmpty;
-      return;
-    }
-    await settingsStore.put(HawkConfig.PUSH_TO_ADDR, addr);
-    await settingsStore.put(HawkConfig.PUSH_TO_PORT, port);
-    const baseUrl = this.remoteBaseUrl(addr, port);
-    this.sending = true;
-    this.statusText = `${this.labels().pushingPrefix}${baseUrl}`;
-    try {
-      await this.httpClient.postFormText(`${baseUrl}/action`, {
-        do: 'push',
-        url: value
-      });
-      this.statusText = this.labels().pushActionSuccess;
-    } catch (firstError) {
-      try {
-        await this.httpClient.getText(`${baseUrl}/api/updateUrl?url=${encodeURIComponent(value)}`);
-        this.statusText = this.labels().pushCompatSuccess;
-      } catch (_secondError) {
-        this.statusText = `${this.labels().pushFailedPrefix}${errorMessage(firstError as Error)}`;
-      }
-    } finally {
-      this.sending = false;
-    }
-  }
-
-  remoteBaseUrl(addr: string, port: string): string {
-    const trimmed = addr.trim();
-    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
-      return trimmed.endsWith('/') ? trimmed.substring(0, trimmed.length - 1) : trimmed;
-    }
-    return `http://${trimmed}:${port}`;
+    this.remoteHost = await settingsStore.get<string>(HawkConfig.PUSH_TO_ADDR, '');
+    const savedPort = await settingsStore.get<number>(HawkConfig.PUSH_TO_PORT, 9978);
+    this.remotePort = `${savedPort > 0 ? savedPort : 9978}`;
+    await localServerService.start();
+    this.lanUrl = localServerService.getLanUrl();
   }
 
   theme(): ThemePalette {
@@ -170,151 +47,169 @@ struct Push {
   }
 
   labels(): FeatureLabels {
-    appearanceService.setLocale(this.localeSelect);
     return appearanceService.featureLabels();
   }
 
+  playPushedUrl(raw: string): void {
+    const target = raw.trim();
+    if (target.length === 0) {
+      promptAction.showToast({ message: '推送地址为空' });
+      return;
+    }
+    const pushAgent = apiConfigService.state.sourceBeanList['push_agent'];
+    if (pushAgent !== undefined) {
+      router.pushUrl({
+        url: 'pages/Detail',
+        params: { sourceKey: 'push_agent', vodId: target, vodName: '推送播放' }
+      });
+      return;
+    }
+    router.pushUrl({
+      url: 'pages/Play',
+      params: {
+        sourceKey: '',
+        vodId: target,
+        playFlag: 'push',
+        playIndex: '0',
+        playUrl: target,
+        rawUrl: target,
+        episodeName: '推送播放'
+      }
+    });
+  }
+
+  async pushFromClipboard(): Promise<void> {
+    try {
+      const data = await pasteboard.getSystemPasteboard().getData();
+      const text = data.getPrimaryText().trim();
+      if (text.length === 0) {
+        promptAction.showToast({ message: '剪贴板内容为空' });
+        return;
+      }
+      this.urlInput = text;
+      this.playPushedUrl(text);
+    } catch (_error) {
+      this.manualPanelOpen = true;
+      promptAction.showToast({ message: '请直接粘贴到下方输入框' });
+    }
+  }
+
+  async sendToRemote(): Promise<void> {
+    if (this.remoteHost.trim().length === 0 || this.urlInput.trim().length === 0) {
+      promptAction.showToast({ message: '请输入目标 IP 和播放地址' });
+      return;
+    }
+    const port = parseInt(this.remotePort, 10) || 9978;
+    await settingsStore.put(HawkConfig.PUSH_TO_ADDR, this.remoteHost.trim());
+    await settingsStore.put(HawkConfig.PUSH_TO_PORT, port);
+    try {
+      await pushService.pushUrl(this.remoteHost.trim(), port, this.urlInput.trim());
+      this.statusText = '已发送至远程设备';
+      promptAction.showToast({ message: this.statusText });
+    } catch (error) {
+      this.statusText = `发送失败：${errorMessage(error)}`;
+      promptAction.showToast({ message: this.statusText });
+    }
+  }
+
   build() {
-    Column() {
-      Row() {
-        Text(this.labels().back)
-          .fontSize(18)
-          .fontColor(this.theme().text)
+    Stack() {
+      AppBackdrop()
+
+      Column() {
+        Row({ space: 10 }) {
+          Row() {
+            Image($r('app.media.v_back')).width(18).height(18).fillColor('#FFFFFF')
+          }
+          .width(34).height(34).justifyContent(FlexAlign.Center)
+          .backgroundColor('#55000000').borderRadius(17)
           .onClick(() => router.back())
-        Row()
-          .width(5)
-          .height(22)
-          .backgroundColor(this.theme().primary)
-          .borderRadius(3)
-          .margin({ left: 14 })
-        Text(this.labels().pushTitle)
-          .fontSize(24)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(this.theme().text)
-          .margin({ left: 10 })
+
+          Row().width(4).height(24).backgroundColor(this.theme().primary).borderRadius(2)
+          Text(this.labels().pushTitle).fontSize(22).fontWeight(FontWeight.Bold).fontColor('#FFFFFF')
+          Blank()
+          Text(this.manualPanelOpen ? '仅显示扫码' : '手动推送 / 投屏')
+            .fontSize(13).fontColor('#FFFFFF')
+            .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+            .backgroundColor('#803D3D3D').borderRadius(14)
+            .onClick(() => this.manualPanelOpen = !this.manualPanelOpen)
+        }
+        .width('100%')
+        .padding({ left: 24, right: 24, top: 14, bottom: 8 })
+        .alignItems(VerticalAlign.Center)
+
+        if (!this.manualPanelOpen) {
+          // Exact Android `activity_push.xml` centered QRCode + Address + Clipboard Push
+          Column({ space: 14 }) {
+            Column() {
+              QRCode(this.lanUrl.length > 0 ? this.lanUrl : 'http://127.0.0.1:9978')
+                .width(172).height(172).color('#000000').backgroundColor('#FFFFFF')
+            }
+            .padding(10).backgroundColor('#FFFFFF').borderRadius(12)
+
+            Text(`同一局域网手机扫码或浏览器打开：\n${this.lanUrl}`)
+              .fontSize(15).fontColor('#FFFFFF').textAlign(TextAlign.Center).lineHeight(22)
+
+            Text('推送剪贴板内容')
+              .fontSize(15).fontWeight(FontWeight.Medium).fontColor('#FFFFFF')
+              .padding({ left: 24, right: 24, top: 10, bottom: 10 })
+              .backgroundColor('#733D3D3D').borderRadius(12)
+              .border({ width: 1, color: '#44FFFFFF' })
+              .onClick(() => this.pushFromClipboard())
+          }
+          .width('100%')
           .layoutWeight(1)
-        Button(this.localeSelect === 1 ? 'Paste Clipboard' : '读取剪贴板')
-          .height(36)
-          .fontSize(13)
-          .backgroundColor(this.theme().panelBg)
-          .fontColor(this.theme().text)
-          .onClick(() => this.pasteFromClipboard())
+          .justifyContent(FlexAlign.Center)
+          .alignItems(HorizontalAlign.Center)
+        } else {
+          Row({ space: 20 }) {
+            Column({ space: 10 }) {
+              Column() {
+                QRCode(this.lanUrl.length > 0 ? this.lanUrl : 'http://127.0.0.1:9978')
+                  .width(150).height(150).color('#000000').backgroundColor('#FFFFFF')
+              }.padding(8).backgroundColor('#FFFFFF').borderRadius(10)
+              Text(this.lanUrl).fontSize(13).fontColor('#E6FFFFFF')
+              Button('推送剪贴板内容').height(36).backgroundColor('#803D3D3D').fontColor('#FFFFFF')
+                .onClick(() => this.pushFromClipboard())
+            }
+            .width('34%').justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center)
+
+            Column({ space: 10 }) {
+              Text('手动播放或发送给其他 TVBox').fontSize(16).fontWeight(FontWeight.Bold).fontColor('#FFFFFF').width('100%')
+              TextInput({ text: this.urlInput, placeholder: '输入视频直链 / m3u8 / 分享链接' })
+                .height(42).width('100%').fontSize(14).fontColor('#FFFFFF').placeholderColor('#80FFFFFF')
+                .backgroundColor('#66000000').borderRadius(8)
+                .onChange((v: string) => this.urlInput = v)
+              Row({ space: 8 }) {
+                TextInput({ text: this.remoteHost, placeholder: '远程设备 IP（可选）' })
+                  .height(40).layoutWeight(1).fontSize(13).fontColor('#FFFFFF').placeholderColor('#80FFFFFF')
+                  .backgroundColor('#66000000').borderRadius(8)
+                  .onChange((v: string) => this.remoteHost = v)
+                TextInput({ text: this.remotePort, placeholder: '9978' })
+                  .height(40).width(78).fontSize(13).fontColor('#FFFFFF').placeholderColor('#80FFFFFF')
+                  .backgroundColor('#66000000').borderRadius(8)
+                  .onChange((v: string) => this.remotePort = v)
+              }.width('100%')
+              Row({ space: 10 }) {
+                Button('本机播放').height(38).layoutWeight(1).backgroundColor(this.theme().primary).fontColor('#FFFFFF')
+                  .onClick(() => this.playPushedUrl(this.urlInput))
+                Button('发送到远程设备').height(38).layoutWeight(1).backgroundColor('#803D3D3D').fontColor('#FFFFFF')
+                  .onClick(() => this.sendToRemote())
+              }.width('100%')
+              if (this.statusText.length > 0) {
+                Text(this.statusText).fontSize(12).fontColor('#CCFFFFFF').width('100%')
+              }
+            }
+            .layoutWeight(1).padding(18).backgroundColor('#991E2026').borderRadius(12)
+          }
+          .width('100%').layoutWeight(1).padding({ left: 28, right: 28, bottom: 20 })
+          .alignItems(VerticalAlign.Center)
+        }
       }
       .width('100%')
-      .alignItems(VerticalAlign.Center)
-
-      Row({ space: 20 }) {
-        // Left: QR Code Receiver (Android `PushActivity` Remote Server)
-        Column() {
-          Text(this.localeSelect === 1 ? 'Scan to Push / Control' : '扫码推送 / 远程遥控')
-            .fontSize(15)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(this.theme().text)
-          if (this.lanServerUrl.length > 0) {
-            QRCode(this.lanServerUrl)
-              .width(168)
-              .height(168)
-              .color(Color.Black)
-              .backgroundColor(Color.White)
-              .padding(8)
-              .borderRadius(12)
-              .margin({ top: 12 })
-          }
-          Text(this.lanServerUrl.length > 0 ? this.lanServerUrl : '本地服务未启动')
-            .fontSize(13)
-            .fontColor(this.theme().primarySoft)
-            .margin({ top: 10 })
-          Text(this.localeSelect === 1
-            ? 'Open this address on phone/PC in the same Wi-Fi to push URLs, search, or set config.'
-            : '同一局域网手机或电脑浏览器访问该地址，即可推送视频、搜索或配置数据源。')
-            .fontSize(11)
-            .fontColor(this.theme().mutedText)
-            .textAlign(TextAlign.Center)
-            .margin({ top: 6 })
-        }
-        .width(230)
-        .padding(16)
-        .backgroundColor(this.theme().cardBg)
-        .borderRadius(14)
-        .alignItems(HorizontalAlign.Center)
-
-        // Right: Manual / Outbound Push Controls
-        Column() {
-          TextInput({ text: this.url, placeholder: this.labels().pushUrlPlaceholder })
-            .height(46)
-            .fontSize(15)
-            .fontColor(this.theme().text)
-            .backgroundColor(this.theme().fieldBg)
-            .borderRadius(10)
-            .width('100%')
-            .onChange((value: string) => this.url = value)
-
-          Row({ space: 10 }) {
-            Button(this.labels().directPlay)
-              .height(40)
-              .backgroundColor(this.theme().primary)
-              .fontColor('#ffffff')
-              .onClick(() => this.openPlay())
-            Button(this.labels().pushAgentDetail)
-              .height(40)
-              .backgroundColor(this.theme().panelBg)
-              .fontColor(this.theme().text)
-              .enabled(this.hasPushAgent)
-              .onClick(() => this.openPushAgentDetail())
-            Button(this.sending ? this.labels().pushingButton : this.labels().pushRemoteButton)
-              .height(40)
-              .backgroundColor(this.theme().panelBg)
-              .fontColor(this.theme().text)
-              .enabled(!this.sending)
-              .onClick(() => this.pushToRemote())
-          }
-          .width('100%')
-          .margin({ top: 14 })
-
-          Row({ space: 10 }) {
-            TextInput({ text: this.remoteAddr, placeholder: this.labels().remoteAddrPlaceholder })
-              .height(44)
-              .fontSize(14)
-              .fontColor(this.theme().text)
-              .backgroundColor(this.theme().fieldBg)
-              .borderRadius(10)
-              .layoutWeight(1)
-              .onChange((value: string) => this.remoteAddr = value)
-            TextInput({ text: this.remotePort, placeholder: this.labels().remotePortPlaceholder })
-              .height(44)
-              .fontSize(14)
-              .fontColor(this.theme().text)
-              .backgroundColor(this.theme().fieldBg)
-              .borderRadius(10)
-              .width(110)
-              .onChange((value: string) => this.remotePort = value)
-          }
-          .width('100%')
-          .margin({ top: 14 })
-
-          Text(this.statusText)
-            .fontSize(13)
-            .fontColor(this.theme().text)
-            .margin({ top: 14 })
-            .width('100%')
-
-          Text(this.pushAgentText)
-            .fontSize(12)
-            .fontColor(this.hasPushAgent ? '#86efac' : this.theme().warningText)
-            .margin({ top: 6 })
-            .width('100%')
-        }
-        .layoutWeight(1)
-        .alignItems(HorizontalAlign.Start)
-      }
-      .width('100%')
-      .layoutWeight(1)
-      .margin({ top: 18 })
-      .alignItems(VerticalAlign.Top)
+      .height('100%')
     }
     .width('100%')
     .height('100%')
-    .padding({ left: 32, right: 32, top: 22, bottom: 20 })
-    .backgroundColor(this.theme().pageBg)
   }
 }

@@ -1,39 +1,44 @@
 import router from '@ohos.router';
 import { HawkConfig } from '../constants/HawkConfig';
-import { SourceSearchResult, VodInfo } from '../models/TvBoxModels';
+import { SourceBean, SourceSearchResult, VodInfo } from '../models/TvBoxModels';
+import { AppBackdrop } from '../components/common/AppBackdrop';
+import { VodPosterCard } from '../components/common/VodPosterCard';
+import { apiConfigService } from '../services/ApiConfigService';
 import { appearanceService, FeatureLabels, ThemePalette } from '../services/AppearanceService';
 import { searchSourceStore } from '../services/SearchSourceStore';
 import { settingsStore } from '../services/SettingsStore';
 import { sourceService } from '../services/SourceService';
-import { vodDataStore } from '../services/VodDataStore';
-import { errorMessage } from '../utils/ErrorUtil';
 
-interface FastHitItem {
+interface SiteBucket {
+  sourceKey: string;
+  sourceName: string;
+  items: VodInfo[];
+}
+
+interface FastVodEntry {
   sourceKey: string;
   sourceName: string;
   vod: VodInfo;
 }
 
-interface SourceBucket {
-  key: string;
-  name: string;
-  count: number;
-}
-
+/**
+ * 1:1 Android `FastSearchActivity` (`activity_fast_search.xml`):
+ * - Top bar: `[Back] [搜索 (done/total)] [Horizontal Word-Split Chips]`
+ * - Body 2-column: Left Source Filter sidebar (`全部` + sites with counts), Right 4-col Poster Grid
+ */
 @Entry
 @Component
 struct FastSearch {
   private searchSeq: number = 0;
 
   @State keyword: string = '';
-  @State wordTokens: string[] = [];
-  @State hits: FastHitItem[] = [];
-  @State buckets: SourceBucket[] = [];
-  @State selectedBucketKey: string = '__all__';
+  @State splitWords: string[] = [];
+  @State buckets: SiteBucket[] = [];
+  @State selectedSourceKey: string = '__all__';
   @State searching: boolean = false;
-  @State statusText: string = '';
+  @State completedCount: number = 0;
+  @State totalCount: number = 0;
   @State themeSelect: number = 0;
-  @State localeSelect: number = 0;
 
   aboutToAppear(): void {
     this.initPage();
@@ -47,99 +52,12 @@ struct FastSearch {
     await settingsStore.init(getContext(this));
     await appearanceService.init();
     this.themeSelect = await settingsStore.get<number>(HawkConfig.THEME_SELECT, 0);
-    this.localeSelect = await settingsStore.get<number>(HawkConfig.HOME_LOCALE, 0);
-    this.statusText = this.labels().fastSearchInitialStatus;
-    const rawParams = router.getParams();
-    if (rawParams !== undefined) {
-      const params = rawParams as Record<string, string>;
-      const kw = params['keyword'] === undefined ? '' : String(params['keyword']).trim();
-      if (kw.length > 0) {
-        this.keyword = kw;
-        this.submitSearch();
-      }
+    const params = router.getParams() as Record<string, string> | undefined;
+    const kw = params !== undefined && params['keyword'] !== undefined ? String(params['keyword']).trim() : '';
+    if (kw.length > 0) {
+      this.splitWords = sourceService.splitTitleWords(kw);
+      await this.runFastSearch(kw);
     }
-  }
-
-  async submitSearch(overrideWord?: string): Promise<void> {
-    const value = (overrideWord !== undefined ? overrideWord : this.keyword).trim();
-    if (value.length === 0) {
-      return;
-    }
-    this.keyword = value;
-    this.wordTokens = sourceService.splitTitleWords(value);
-    vodDataStore.addSearchKeyword(value);
-
-    const checkedKeys = await searchSourceStore.getCheckedKeys();
-    const seq = ++this.searchSeq;
-    this.searching = true;
-    this.hits = [];
-    this.buckets = [];
-    this.selectedBucketKey = '__all__';
-    this.statusText = `${this.labels().fastSearchingPrefix}${value}`;
-
-    let totalHits = 0;
-    let errorCount = 0;
-    try {
-      // Android `FastSearchActivity` searches all checked searchable sources concurrently with streaming results.
-      await sourceService.searchStream(
-        value,
-        false,
-        checkedKeys.length > 0 ? checkedKeys : undefined,
-        (group: SourceSearchResult) => {
-          if (seq !== this.searchSeq) {
-            return;
-          }
-          if (group.error !== undefined && group.error.length > 0) {
-            errorCount++;
-            return;
-          }
-          if (group.result.list.length > 0) {
-            const added: FastHitItem[] = group.result.list.map((vod: VodInfo): FastHitItem => {
-              return { sourceKey: group.source.key, sourceName: group.source.name, vod };
-            });
-            totalHits += added.length;
-            this.hits = this.hits.concat(added);
-            this.buckets = this.buckets.concat([{
-              key: group.source.key,
-              name: group.source.name,
-              count: added.length
-            }]);
-            this.statusText = `${this.labels().fastSearchHitPrefix}${totalHits}${this.labels().fastSearchHitMiddle}${errorCount}${this.labels().fastSearchHitSuffix}`;
-          }
-        },
-        () => seq !== this.searchSeq
-      );
-      if (seq === this.searchSeq && totalHits === 0) {
-        this.statusText = errorCount > 0
-          ? `${this.labels().fastSearchNoHit}${this.labels().fastSearchHitMiddle}${errorCount}${this.labels().fastSearchHitSuffix}`
-          : this.labels().fastSearchNoHit;
-      }
-    } catch (error) {
-      if (seq === this.searchSeq) {
-        this.statusText = `${this.labels().fastSearchFailedPrefix}${errorMessage(error as Error)}`;
-      }
-    } finally {
-      if (seq === this.searchSeq) {
-        this.searching = false;
-      }
-    }
-  }
-
-  visibleHits(): FastHitItem[] {
-    if (this.selectedBucketKey === '__all__') {
-      return this.hits;
-    }
-    return this.hits.filter((item: FastHitItem) => item.sourceKey === this.selectedBucketKey);
-  }
-
-  openDetail(item: FastHitItem): void {
-    router.pushUrl({
-      url: 'pages/Detail',
-      params: {
-        sourceKey: item.sourceKey,
-        vodId: item.vod.id
-      }
-    });
   }
 
   theme(): ThemePalette {
@@ -147,242 +65,197 @@ struct FastSearch {
   }
 
   labels(): FeatureLabels {
-    appearanceService.setLocale(this.localeSelect);
     return appearanceService.featureLabels();
   }
 
+  async runFastSearch(kw: string): Promise<void> {
+    const trimmed = kw.trim();
+    if (trimmed.length === 0) {
+      return;
+    }
+    const seq = ++this.searchSeq;
+    this.keyword = trimmed;
+    this.buckets = [];
+    this.selectedSourceKey = '__all__';
+    this.searching = true;
+    this.completedCount = 0;
+
+    const all = Object.keys(apiConfigService.state.sourceBeanList)
+      .map((k: string) => apiConfigService.state.sourceBeanList[k])
+      .filter((s: SourceBean) => s.hide === 0 && s.searchable !== 0);
+    const checkedKeys = await searchSourceStore.getCheckedKeys();
+    this.totalCount = checkedKeys.length > 0 ? checkedKeys.length : all.length;
+
+    try {
+      await sourceService.searchStream(trimmed, true, checkedKeys.length > 0 ? checkedKeys : undefined,
+        (res: SourceSearchResult) => {
+          if (seq !== this.searchSeq) {
+            return;
+          }
+          this.completedCount++;
+          if (res.result.list.length > 0) {
+            const next = this.buckets.slice();
+            next.push({
+              sourceKey: res.source.key,
+              sourceName: res.source.name,
+              items: res.result.list
+            });
+            this.buckets = next;
+          }
+        },
+        () => seq !== this.searchSeq);
+    } finally {
+      if (seq === this.searchSeq) {
+        this.searching = false;
+      }
+    }
+  }
+
+  totalVodCount(): number {
+    let count = 0;
+    for (const b of this.buckets) {
+      count += b.items.length;
+    }
+    return count;
+  }
+
+  visibleEntries(): FastVodEntry[] {
+    const list: FastVodEntry[] = [];
+    for (const b of this.buckets) {
+      if (this.selectedSourceKey !== '__all__' && b.sourceKey !== this.selectedSourceKey) {
+        continue;
+      }
+      for (const v of b.items) {
+        list.push({ sourceKey: b.sourceKey, sourceName: b.sourceName, vod: v });
+      }
+    }
+    return list;
+  }
+
   build() {
-    Column() {
-      // Top Bar
-      Row() {
-        Text(this.labels().back)
-          .fontSize(18)
-          .fontColor(this.theme().text)
-          .focusable(true)
+    Stack() {
+      AppBackdrop()
+
+      Column() {
+        // --- Top Bar (`mSearchTitle` + `mGridViewWordFenci`) ---
+        Row({ space: 10 }) {
+          Row() {
+            Image($r('app.media.v_back')).width(18).height(18).fillColor('#FFFFFF')
+          }
+          .width(34).height(34).justifyContent(FlexAlign.Center)
+          .backgroundColor('#55000000').borderRadius(17)
           .onClick(() => router.back())
-        Row()
-          .width(5)
-          .height(22)
-          .backgroundColor(this.theme().primary)
-          .borderRadius(3)
-          .margin({ left: 14 })
-        Text(this.labels().fastSearchTitle)
-          .fontSize(22)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(this.theme().text)
-          .margin({ left: 10 })
-        TextInput({ text: this.keyword, placeholder: this.labels().keywordPlaceholder })
-          .height(40)
-          .fontSize(15)
-          .fontColor(this.theme().text)
-          .placeholderColor(this.theme().subtleText)
-          .backgroundColor(this.theme().fieldBg)
-          .borderRadius(10)
-          .layoutWeight(1)
-          .margin({ left: 16 })
-          .onChange((value: string) => this.keyword = value)
-          .onSubmit(() => this.submitSearch())
-        if (this.searching) {
-          Button(this.localeSelect === 1 ? 'Stop' : '停止')
-            .height(40)
-            .margin({ left: 10 })
-            .backgroundColor(this.theme().panelBg)
-            .fontColor(this.theme().warningText)
-            .onClick(() => {
-              this.searchSeq++;
-              this.searching = false;
-            })
-        } else {
-          Button(this.labels().fastSearchButton)
-            .height(40)
-            .margin({ left: 10 })
-            .backgroundColor(this.theme().primary)
-            .fontColor('#ffffff')
-            .onClick(() => this.submitSearch())
-        }
-      }
-      .width('100%')
-      .alignItems(VerticalAlign.Center)
 
-      // Word-Split Bar (Android `mGridViewWordFenci`)
-      if (this.wordTokens.length > 0) {
-        Scroll() {
-          Row() {
-            ForEach(this.wordTokens, (token: string) => {
-              Text(token)
-                .fontSize(12)
-                .fontColor(this.theme().text)
-                .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-                .margin({ right: 8 })
-                .backgroundColor(token === this.keyword ? this.theme().primary : this.theme().panelBg)
-                .borderRadius(12)
-                .onClick(() => this.submitSearch(token))
-            }, (token: string) => token)
+          Text(`搜索(${this.completedCount}/${this.totalCount})`)
+            .fontSize(15).fontWeight(FontWeight.Bold).fontColor('#FFFFFF')
+            .width(120)
+
+          Scroll() {
+            Row({ space: 8 }) {
+              ForEach(this.splitWords, (w: string) => {
+                Text(w)
+                  .height(32).padding({ left: 12, right: 12 })
+                  .fontSize(13).fontColor('#FFFFFF')
+                  .backgroundColor(this.keyword === w ? this.theme().primary70 : '#803D3D3D')
+                  .borderRadius(10)
+                  .border(this.keyword === w ? { width: 1.5, color: '#FFFFFF' } : { width: 0 })
+                  .onClick(() => this.runFastSearch(w))
+              }, (w: string) => w)
+            }
           }
+          .scrollable(ScrollDirection.Horizontal)
+          .scrollBar(BarState.Off)
+          .layoutWeight(1)
         }
-        .scrollable(ScrollDirection.Horizontal)
-        .scrollBar(BarState.Off)
         .width('100%')
-        .height(34)
-        .margin({ top: 10 })
-      }
+        .height(48)
+        .padding({ left: 18, right: 18, top: 8 })
+        .alignItems(VerticalAlign.Center)
 
-      Row() {
-        if (this.searching) {
-          LoadingProgress().width(16).height(16).color(this.theme().primary).margin({ right: 8 })
-        }
-        Text(this.statusText)
-          .fontSize(13)
-          .fontColor(this.theme().mutedText)
-          .layoutWeight(1)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-      }
-      .width('100%')
-      .margin({ top: 8 })
+        // --- Body 2-Column (`llWord` left sidebar + `mGridView` right 4-col poster grid) ---
+        Row({ space: 12 }) {
+          // Left site filter sidebar (`width: 156vp`)
+          List({ space: 6 }) {
+            ListItem() {
+              Row() {
+                Text(`全部 (${this.totalVodCount()})`)
+                  .fontSize(13).fontWeight(FontWeight.Medium).fontColor('#FFFFFF')
+                  .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+              }
+              .width('100%').height(38).padding({ left: 12, right: 10 })
+              .backgroundColor(this.selectedSourceKey === '__all__' ? this.theme().primary70 : '#803D3D3D')
+              .borderRadius(8)
+              .border(this.selectedSourceKey === '__all__' ? { width: 1.5, color: '#FFFFFF' } : { width: 0 })
+              .onClick(() => this.selectedSourceKey = '__all__')
+            }
 
-      // Split View: Left Source Sidebar + Right Poster Grid (1:1 Android FastSearchActivity)
-      Row() {
-        // Left Source Filter Sidebar
-        Column() {
-          Row() {
-            Text(this.localeSelect === 1 ? 'All' : '全部')
-              .fontSize(13)
-              .fontColor(this.theme().text)
-              .layoutWeight(1)
-            Text(`${this.hits.length}`)
-              .fontSize(12)
-              .fontColor(this.theme().primarySoft)
-          }
-          .width('100%')
-          .padding({ left: 10, right: 10, top: 9, bottom: 9 })
-          .backgroundColor(this.selectedBucketKey === '__all__' ? this.theme().primary : this.theme().cardBg)
-          .borderRadius(8)
-          .onClick(() => this.selectedBucketKey = '__all__')
-
-          List() {
-            ForEach(this.buckets, (bucket: SourceBucket) => {
+            ForEach(this.buckets, (b: SiteBucket) => {
               ListItem() {
                 Row() {
-                  Text(bucket.name)
-                    .fontSize(13)
-                    .fontColor(this.theme().text)
-                    .maxLines(1)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                    .layoutWeight(1)
-                  Text(`${bucket.count}`)
-                    .fontSize(11)
-                    .fontColor(this.theme().mutedText)
-                    .margin({ left: 4 })
+                  Text(b.sourceName)
+                    .fontSize(13).fontColor('#FFFFFF')
+                    .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+                  Text(`${b.items.length}`)
+                    .fontSize(11).fontColor('#CCFFFFFF').margin({ left: 4 })
                 }
-                .width('100%')
-                .padding({ left: 10, right: 10, top: 8, bottom: 8 })
-                .margin({ top: 6 })
-                .backgroundColor(this.selectedBucketKey === bucket.key ? this.theme().primary : this.theme().cardBg)
+                .width('100%').height(38).padding({ left: 12, right: 10 })
+                .backgroundColor(this.selectedSourceKey === b.sourceKey ? this.theme().primary70 : '#803D3D3D')
                 .borderRadius(8)
-                .onClick(() => this.selectedBucketKey = bucket.key)
+                .border(this.selectedSourceKey === b.sourceKey ? { width: 1.5, color: '#FFFFFF' } : { width: 0 })
+                .onClick(() => this.selectedSourceKey = b.sourceKey)
               }
-            }, (bucket: SourceBucket) => bucket.key)
+            }, (b: SiteBucket) => b.sourceKey)
           }
-          .width('100%')
-          .layoutWeight(1)
-        }
-        .width(156)
-        .height('100%')
-        .margin({ right: 14 })
-
-        // Right Poster Grid
-        if (this.visibleHits().length === 0) {
-          Column() {
-            Text(this.searching
-              ? (this.localeSelect === 1 ? 'Searching...' : '正在并发搜索...')
-              : (this.localeSelect === 1 ? 'No results' : '暂无搜索结果'))
-              .fontSize(15)
-              .fontColor(this.theme().mutedText)
-          }
-          .layoutWeight(1)
+          .width(156)
           .height('100%')
-          .justifyContent(FlexAlign.Center)
-        } else {
-          Grid() {
-            ForEach(this.visibleHits(), (item: FastHitItem, idx: number) => {
-              GridItem() {
-                Stack({ alignContent: Alignment.TopStart }) {
-                  Column() {
-                    Stack({ alignContent: Alignment.BottomStart }) {
-                      if (item.vod.pic !== undefined && item.vod.pic.length > 0) {
-                        Image(item.vod.pic)
-                          .width('100%')
-                          .height(152)
-                          .borderRadius({ topLeft: 10, topRight: 10 })
-                          .objectFit(ImageFit.Cover)
-                          .alt($r('app.media.app_icon'))
-                      } else {
-                        Column() {
-                          Text(item.vod.name.length > 0 ? item.vod.name.substring(0, 1) : '▶')
-                            .fontSize(24)
-                            .fontColor(this.theme().subtleText)
+
+          // Right 4-column poster grid
+          if (this.visibleEntries().length === 0) {
+            Column({ space: 8 }) {
+              Image($r('app.media.icon_empty')).width(48).height(48).fillColor('#80FFFFFF')
+              Text(this.searching ? `正在聚合搜索「${this.keyword}」...` : '暂无搜索结果')
+                .fontSize(14).fontColor('#CCFFFFFF')
+            }
+            .layoutWeight(1).height('100%').justifyContent(FlexAlign.Center)
+          } else {
+            Grid() {
+              ForEach(this.visibleEntries(), (entry: FastVodEntry, idx: number) => {
+                GridItem() {
+                  VodPosterCard({
+                    item: entry.vod,
+                    cardWidth: 0,
+                    cardHeight: 174,
+                    topBadge: entry.sourceName,
+                    accentColor: this.theme().primary,
+                    onCardClick: () => {
+                      router.pushUrl({
+                        url: 'pages/Detail',
+                        params: {
+                          sourceKey: entry.sourceKey,
+                          vodId: entry.vod.id,
+                          vodName: entry.vod.name,
+                          vodPic: entry.vod.pic || ''
                         }
-                        .width('100%')
-                        .height(152)
-                        .backgroundColor(this.theme().fieldBg)
-                        .borderRadius({ topLeft: 10, topRight: 10 })
-                        .justifyContent(FlexAlign.Center)
-                      }
-                      if (item.vod.note !== undefined && item.vod.note.length > 0) {
-                        Text(item.vod.note)
-                          .fontSize(10)
-                          .fontColor('#ffffff')
-                          .maxLines(1)
-                          .textOverflow({ overflow: TextOverflow.Ellipsis })
-                          .width('100%')
-                          .padding({ left: 6, right: 6, top: 3, bottom: 3 })
-                          .backgroundColor('#aa000000')
-                      }
-                    }
-                    .width('100%')
-
-                    Text(item.vod.name)
-                      .fontSize(13)
-                      .fontWeight(FontWeight.Medium)
-                      .fontColor(this.theme().text)
-                      .width('100%')
-                      .padding({ left: 7, right: 7, top: 6, bottom: 6 })
-                      .maxLines(1)
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  }
-                  .width('100%')
-                  .backgroundColor(this.theme().cardBg)
-                  .borderRadius(10)
-
-                  Text(item.sourceName)
-                    .fontSize(10)
-                    .fontColor('#ffffff')
-                    .maxLines(1)
-                    .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-                    .backgroundColor(this.theme().primary)
-                    .borderRadius({ topLeft: 10, bottomRight: 8 })
+                      });
+                    },
+                    onCardLongPress: () => {}
+                  })
                 }
-                .width('100%')
-                .focusable(true)
-                .onClick(() => this.openDetail(item))
-              }
-            }, (item: FastHitItem, idx: number) => `${item.sourceKey}:${item.vod.id}:${idx}`)
+              }, (entry: FastVodEntry, idx: number) => `fs_${entry.sourceKey}_${entry.vod.id}_${idx}`)
+            }
+            .columnsTemplate('1fr 1fr 1fr 1fr')
+            .columnsGap(12).rowsGap(12)
+            .layoutWeight(1).height('100%')
           }
-          .columnsTemplate('1fr 1fr 1fr 1fr')
-          .columnsGap(12)
-          .rowsGap(12)
-          .layoutWeight(1)
-          .height('100%')
         }
+        .width('100%')
+        .layoutWeight(1)
+        .padding({ left: 18, right: 18, top: 8, bottom: 14 })
       }
       .width('100%')
-      .layoutWeight(1)
-      .margin({ top: 12 })
+      .height('100%')
     }
     .width('100%')
     .height('100%')
-    .padding({ left: 28, right: 28, top: 20, bottom: 16 })
-    .backgroundColor(this.theme().pageBg)
   }
 }

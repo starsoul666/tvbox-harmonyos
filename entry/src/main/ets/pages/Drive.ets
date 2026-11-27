@@ -3,6 +3,7 @@ import promptAction from '@ohos.promptAction';
 import picker from '@ohos.file.picker';
 import { HawkConfig } from '../constants/HawkConfig';
 import { DriveFileItem, DriveType, StorageDrive, VodInfo } from '../models/TvBoxModels';
+import { AppBackdrop } from '../components/common/AppBackdrop';
 import { PlayerConfig } from '../domain/playback/PlayerConfig';
 import { appearanceService, DriveLabels, ThemePalette } from '../services/AppearanceService';
 import { driveDataStore } from '../services/DriveDataStore';
@@ -11,6 +12,13 @@ import { settingsStore } from '../services/SettingsStore';
 import { vodDataStore } from '../services/VodDataStore';
 import { errorMessage } from '../utils/ErrorUtil';
 
+/**
+ * 1:1 Android `DriveActivity` (`activity_drive.xml` + `dialog_alistdrive.xml` / `dialog_webdav.xml`):
+ * - Full-bleed `AppBackdrop`
+ * - Top bar: `[Back] [4vp theme bar | "聚盘" or current path] ... [Home | Sort | LocalPicker | Add(+) | Trash]`
+ * - Full-width clean 4-column Drive / File grid with crisp Android vector icons
+ * - Add/Edit Drive modal dialog (Alist / WebDAV / Local)
+ */
 @Entry
 @Component
 struct Drive {
@@ -19,21 +27,41 @@ struct Drive {
   @State allItems: DriveFileItem[] = [];
   @State selectedDrive: StorageDrive | null = null;
   @State currentPath: string = '/';
+  @State sortType: number = 0;
+  @State deleteMode: boolean = false;
+  @State searchKeyword: string = '';
+  @State loading: boolean = false;
+  @State statusText: string = '';
+  @State themeSelect: number = 0;
+
+  // Add/Edit Modal
+  @State addDialogVisible: boolean = false;
+  @State editDriveId: number = 0;
   @State driveTypeInput: number = DriveType.ALISTWEB;
   @State nameInput: string = '';
   @State urlInput: string = '';
   @State usernameInput: string = '';
   @State passwordInput: string = '';
   @State initPathInput: string = '/';
-  @State editDriveId: number = 0;
-  @State statusText: string = '';
-  @State loading: boolean = false;
-  @State sortType: number = 0;
-  @State searchKeyword: string = '';
-  @State themeSelect: number = 0;
 
   aboutToAppear(): void {
     this.initPage();
+  }
+
+  onBackPress(): boolean {
+    if (this.addDialogVisible) {
+      this.addDialogVisible = false;
+      return true;
+    }
+    if (this.deleteMode) {
+      this.deleteMode = false;
+      return true;
+    }
+    if (this.selectedDrive !== null) {
+      this.goUp();
+      return true;
+    }
+    return false;
   }
 
   async initPage(): Promise<void> {
@@ -41,7 +69,6 @@ struct Drive {
     await appearanceService.init();
     this.themeSelect = await settingsStore.get<number>(HawkConfig.THEME_SELECT, 0);
     this.sortType = await settingsStore.get<number>(HawkConfig.STORAGE_DRIVE_SORT, 0);
-    this.statusText = this.labels().initialStatus;
     this.refreshDrives();
   }
 
@@ -49,12 +76,30 @@ struct Drive {
     this.drives = driveDataStore.getAll();
   }
 
+  theme(): ThemePalette {
+    return appearanceService.themeByIndex(this.themeSelect);
+  }
+
+  labels(): DriveLabels {
+    return appearanceService.driveLabels();
+  }
+
+  openAddModal(): void {
+    this.editDriveId = 0;
+    this.driveTypeInput = DriveType.ALISTWEB;
+    this.nameInput = '';
+    this.urlInput = '';
+    this.usernameInput = '';
+    this.passwordInput = '';
+    this.initPathInput = '/';
+    this.addDialogVisible = true;
+  }
+
   async saveDrive(): Promise<void> {
     const name = this.nameInput.trim();
     const url = this.urlInput.trim();
     if (name.length === 0 || (this.driveTypeInput !== DriveType.LOCAL && url.length === 0)) {
-      this.statusText = this.driveTypeInput === DriveType.LOCAL ? this.labels().needLocalPath : this.labels().needNameAndUrl;
-      promptAction.showToast({ message: this.statusText });
+      promptAction.showToast({ message: '请填写完整名称和地址' });
       return;
     }
     const initPath = this.initPathInput.trim().length === 0 ? '/' : this.initPathInput.trim();
@@ -62,85 +107,25 @@ struct Drive {
     if (this.driveTypeInput === DriveType.LOCAL) {
       configJson = JSON.stringify({ rootPath: name });
     } else if (this.driveTypeInput === DriveType.WEBDAV) {
-      configJson = JSON.stringify({
-        url,
-        username: this.usernameInput,
-        password: this.passwordInput,
-        initPath
-      });
+      configJson = JSON.stringify({ url, username: this.usernameInput, password: this.passwordInput, initPath });
     } else {
-      configJson = JSON.stringify({
-        url,
-        password: this.passwordInput,
-        initPath
-      });
+      configJson = JSON.stringify({ url, password: this.passwordInput, initPath });
     }
-    const saved = driveDataStore.save({
-      id: this.editDriveId,
-      name,
-      type: this.driveTypeInput,
-      configJson
-    });
-    this.clearEditorFields();
+    const saved = driveDataStore.save({ id: this.editDriveId, name, type: this.driveTypeInput, configJson });
+    this.addDialogVisible = false;
     this.refreshDrives();
     await this.openDrive(saved);
   }
 
-  editDrive(drive: StorageDrive): void {
-    if (drive.type !== DriveType.LOCAL && drive.type !== DriveType.ALISTWEB && drive.type !== DriveType.WEBDAV) {
-      this.statusText = this.labels().editUnsupported;
+  async openDrive(drive: StorageDrive): Promise<void> {
+    if (this.deleteMode) {
+      driveDataStore.delete(drive.id);
+      this.refreshDrives();
+      promptAction.showToast({ message: `已删除 ${drive.name}` });
       return;
     }
-    this.editDriveId = drive.id;
-    this.driveTypeInput = drive.type;
-    this.nameInput = drive.name;
-    if (drive.type === DriveType.LOCAL) {
-      const config = driveService.parseLocalConfig(drive);
-      this.nameInput = config.rootPath;
-      this.urlInput = '';
-      this.usernameInput = '';
-      this.passwordInput = '';
-      this.initPathInput = '/';
-    } else if (drive.type === DriveType.WEBDAV) {
-      const config = driveService.parseWebDavConfig(drive);
-      this.urlInput = config.url;
-      this.usernameInput = config.username;
-      this.passwordInput = config.password;
-      this.initPathInput = config.initPath;
-    } else {
-      const config = driveService.parseAlistConfig(drive);
-      this.urlInput = config.url;
-      this.usernameInput = '';
-      this.passwordInput = config.password;
-      this.initPathInput = config.initPath;
-    }
-    this.statusText = `${this.labels().editingPrefix}${drive.name}`;
-  }
-
-  resetEditor(): void {
-    this.clearEditorFields();
-    this.statusText = this.labels().editorCleared;
-  }
-
-  clearEditorFields(): void {
-    this.editDriveId = 0;
-    this.driveTypeInput = DriveType.LOCAL;
-    this.nameInput = '';
-    this.urlInput = '';
-    this.usernameInput = '';
-    this.passwordInput = '';
-    this.initPathInput = '/';
-  }
-
-  async openDrive(drive: StorageDrive): Promise<void> {
     this.selectedDrive = drive;
     this.searchKeyword = '';
-    if (drive.type !== DriveType.LOCAL && drive.type !== DriveType.ALISTWEB && drive.type !== DriveType.WEBDAV) {
-      this.items = [];
-      this.allItems = [];
-      this.statusText = this.labels().unknownType;
-      return;
-    }
     if (drive.type === DriveType.LOCAL) {
       this.currentPath = driveService.parseLocalConfig(drive).rootPath;
     } else if (drive.type === DriveType.WEBDAV) {
@@ -155,12 +140,8 @@ struct Drive {
     if (this.selectedDrive === null) {
       return;
     }
-    if (this.selectedDrive.type !== DriveType.LOCAL && this.selectedDrive.type !== DriveType.ALISTWEB && this.selectedDrive.type !== DriveType.WEBDAV) {
-      this.statusText = this.labels().unknownType;
-      return;
-    }
     this.loading = true;
-    this.statusText = `${this.labels().loadingPathPrefix}${this.currentPath}`;
+    this.statusText = `正在加载 ${this.currentPath}...`;
     try {
       let list: DriveFileItem[] = [];
       if (this.selectedDrive.type === DriveType.LOCAL) {
@@ -172,47 +153,42 @@ struct Drive {
       }
       this.allItems = driveService.sortItems(list, this.sortType);
       this.applySearchFilter();
-      this.statusText = `${this.labels().loadedCountPrefix}${this.allItems.length}${this.labels().loadedCountMiddle}${this.currentPath}`;
+      this.statusText = `${this.allItems.length} 项`;
     } catch (error) {
       this.items = [];
       this.allItems = [];
-      this.statusText = `${this.labels().loadFailedPrefix}${errorMessage(error)}`;
+      this.statusText = `加载失败：${errorMessage(error)}`;
     } finally {
       this.loading = false;
     }
   }
 
-  async changeSortType(): Promise<void> {
-    this.sortType = this.sortType >= 3 ? 0 : this.sortType + 1;
-    await settingsStore.put(HawkConfig.STORAGE_DRIVE_SORT, this.sortType);
-    this.allItems = driveService.sortItems(this.allItems, this.sortType);
-    this.applySearchFilter();
+  applySearchFilter(): void {
+    const q = this.searchKeyword.trim().toLowerCase();
+    this.items = q.length === 0
+      ? this.allItems
+      : this.allItems.filter((item: DriveFileItem) => item.name.toLowerCase().includes(q));
   }
 
-  applySearchFilter(): void {
-    const keyword = this.searchKeyword.trim().toLowerCase();
-    if (keyword.length === 0) {
-      this.items = this.allItems;
-      if (this.selectedDrive !== null) {
-        this.statusText = `${this.labels().loadedCountPrefix}${this.allItems.length}${this.labels().loadedCountMiddle}${this.currentPath}`;
-      }
+  async goUp(): Promise<void> {
+    if (this.selectedDrive === null) {
       return;
     }
-    this.items = this.allItems.filter((item: DriveFileItem) => item.name.toLowerCase().includes(keyword));
-    this.statusText = `${this.labels().searchResultPrefix}${this.searchKeyword.trim()}${this.labels().searchResultMiddle}${this.items.length}/${this.allItems.length}${this.labels().searchResultSuffix}`;
+    const parent = this.selectedDrive.type === DriveType.LOCAL
+      ? driveService.parentLocalPath(this.currentPath, driveService.parseLocalConfig(this.selectedDrive).rootPath)
+      : driveService.parentPath(this.currentPath);
+    if (parent === this.currentPath) {
+      this.selectedDrive = null;
+      this.items = [];
+      this.allItems = [];
+      this.statusText = '';
+      return;
+    }
+    this.currentPath = parent;
+    await this.loadCurrentPath();
   }
 
-  updateSearchKeyword(value: string): void {
-    this.searchKeyword = value;
-    this.applySearchFilter();
-  }
-
-  clearSearchKeyword(): void {
-    this.searchKeyword = '';
-    this.applySearchFilter();
-  }
-
-  async openItem(item: DriveFileItem): Promise<void> {
+  async openFileOrDir(item: DriveFileItem): Promise<void> {
     if (this.selectedDrive === null) {
       return;
     }
@@ -222,12 +198,12 @@ struct Drive {
       return;
     }
     if (!driveService.isVideoFile(item)) {
-      this.statusText = `${this.labels().nonVideoPrefix}${item.name}`;
+      promptAction.showToast({ message: '暂仅支持音视频文件直接播放' });
       return;
     }
     let fileUrl = '';
     if (this.selectedDrive.type === DriveType.LOCAL) {
-      fileUrl = driveService.resolveLocalFileUrl(item.path);
+      fileUrl = item.fileUrl;
     } else if (this.selectedDrive.type === DriveType.WEBDAV) {
       fileUrl = driveService.resolveWebDavFileUrl(this.selectedDrive, item);
     } else {
@@ -237,9 +213,7 @@ struct Drive {
       id: fileUrl,
       name: item.name,
       seriesFlags: [{ name: 'drive' }],
-      seriesMap: {
-        drive: [{ name: item.name, url: fileUrl }]
-      },
+      seriesMap: { drive: [{ name: item.name, url: fileUrl }] },
       playFlag: 'drive',
       playIndex: 0,
       playGroup: 0,
@@ -249,14 +223,13 @@ struct Drive {
       last: fileUrl,
       sourceKey: '_drive'
     };
-    const authorization = this.selectedDrive.type === DriveType.WEBDAV
-      ? driveService.getWebDavAuthorization(this.selectedDrive)
-      : '';
-    if (authorization.length > 0) {
-      // AVPlayer receives these headers through PlaybackSession, so WebDAV Basic auth works.
-      const config = new PlayerConfig();
-      config.headers = { 'Authorization': authorization };
-      vod.playerCfg = config.stringify();
+    if (this.selectedDrive.type === DriveType.WEBDAV) {
+      const auth = driveService.getWebDavAuthorization(this.selectedDrive);
+      if (auth.length > 0) {
+        const cfg = new PlayerConfig();
+        cfg.headers = { 'Authorization': auth };
+        vod.playerCfg = cfg.stringify();
+      }
     }
     vodDataStore.insertVodRecord('_drive', vod);
     router.pushUrl({
@@ -264,6 +237,7 @@ struct Drive {
       params: {
         sourceKey: '_drive',
         vodId: fileUrl,
+        vodName: item.name,
         playFlag: 'drive',
         playIndex: '0',
         playUrl: fileUrl,
@@ -285,10 +259,8 @@ struct Drive {
         return;
       }
       const fileUrl = uris[0];
-      const nameParts = decodeURIComponent(fileUrl).split('/');
-      const name = nameParts.length > 0 && nameParts[nameParts.length - 1].length > 0
-        ? nameParts[nameParts.length - 1]
-        : '本地视频';
+      const parts = decodeURIComponent(fileUrl).split('/');
+      const name = parts.length > 0 && parts[parts.length - 1].length > 0 ? parts[parts.length - 1] : '本地视频';
       const vod: VodInfo = {
         id: fileUrl,
         name,
@@ -309,6 +281,7 @@ struct Drive {
         params: {
           sourceKey: '_drive',
           vodId: fileUrl,
+          vodName: name,
           playFlag: 'local',
           playIndex: '0',
           playUrl: fileUrl,
@@ -318,372 +291,214 @@ struct Drive {
         }
       });
     } catch (error) {
-      this.statusText = `${this.labels().loadFailedPrefix}${errorMessage(error)}`;
+      promptAction.showToast({ message: `选择失败：${errorMessage(error)}` });
     }
   }
 
-  async goUp(): Promise<void> {
-    if (this.selectedDrive === null) {
-      return;
-    }
-    const parent = this.selectedDrive.type === DriveType.LOCAL
-      ? driveService.parentLocalPath(this.currentPath, driveService.parseLocalConfig(this.selectedDrive).rootPath)
-      : driveService.parentPath(this.currentPath);
-    if (parent === this.currentPath) {
-      this.selectedDrive = null;
-      this.items = [];
-      this.allItems = [];
-      this.searchKeyword = '';
-      this.statusText = this.labels().backToList;
-      return;
-    }
-    this.currentPath = parent;
-    await this.loadCurrentPath();
-  }
-
-  deleteDrive(drive: StorageDrive): void {
-    driveDataStore.delete(drive.id);
-    if (this.selectedDrive !== null && this.selectedDrive.id === drive.id) {
-      this.selectedDrive = null;
-      this.items = [];
-      this.allItems = [];
-      this.searchKeyword = '';
-      this.statusText = this.labels().deletedCurrent;
-    }
-    if (this.editDriveId === drive.id) {
-      this.resetEditor();
-    }
-    this.refreshDrives();
-  }
-
-  sortName(): string {
-    const l = this.labels();
-    switch (this.sortType) {
-      case 1:
-        return this.labels().sortNameDesc;
-      case 2:
-        return this.labels().sortTimeAsc;
-      case 3:
-        return this.labels().sortTimeDesc;
-      default:
-        return this.labels().sortNameAsc;
-    }
-  }
-
-  browserTitle(): string {
-    if (this.selectedDrive === null) {
-      return this.labels().listTitle;
-    }
-    return `${this.selectedDrive.name}  ${this.currentPath}`;
-  }
-
-  driveTypeName(type: number): string {
-    const l = this.labels();
+  driveIcon(type: number): Resource {
     if (type === DriveType.LOCAL) {
-      return l.driveTypeLocal;
-    }
-    if (type === DriveType.WEBDAV) {
-      return l.driveTypeWebDav;
+      return $r('app.media.icon_sdcard');
     }
     if (type === DriveType.ALISTWEB) {
-      return l.driveTypeAlist;
+      return $r('app.media.icon_alist');
     }
-    return `${l.driveTypeUnknownPrefix}${type}`;
+    return $r('app.media.icon_drive');
   }
 
-  driveTypeInputName(): string {
-    const l = this.labels();
-    if (this.driveTypeInput === DriveType.LOCAL) {
-      return l.driveTypeLocal;
+  @Builder
+  toolbarBtn(icon: Resource, active: boolean, onTap: () => void) {
+    Row() {
+      Image(icon).width(20).height(20).fillColor('#FFFFFF')
     }
-    return this.driveTypeInput === DriveType.WEBDAV ? l.driveTypeWebDav : this.labels().alist;
+    .width(38).height(34).justifyContent(FlexAlign.Center)
+    .backgroundColor(active ? this.theme().primary70 : '#803D3D3D')
+    .borderRadius(8)
+    .border(active ? { width: 1.5, color: '#FFFFFF' } : { width: 0 })
+    .onClick(() => onTap())
   }
-
-  labels(): DriveLabels {
-    return appearanceService.driveLabels();
-  }
-
-  theme(): ThemePalette {
-    return appearanceService.themeByIndex(this.themeSelect);
-  }
-
 
   build() {
-    Column() {
-      Row() {
-        Text(this.labels().back)
-          .fontSize(18)
-          .fontColor(this.theme().text)
-          .onClick(() => router.back())
-        Text(this.labels().title)
-          .fontSize(30)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(this.theme().text)
-          .margin({ left: 24 })
-          .layoutWeight(1)
-        Button('选择本地视频')
-          .height(40)
-          .margin({ right: 10 })
-          .backgroundColor(this.theme().primary)
-          .fontColor('#ffffff')
-          .onClick(() => this.pickLocalVideo())
-        Button(`${this.labels().sortPrefix}${this.sortName()}`)
-          .height(40)
-          .onClick(() => this.changeSortType())
-      }
-      .width('100%')
-      .alignItems(VerticalAlign.Center)
+    Stack() {
+      AppBackdrop()
 
-      Text(this.statusText)
-        .fontSize(14)
-        .fontColor(this.theme().mutedText)
-        .margin({ top: 12 })
-        .width('100%')
-
-      Row() {
-        Column() {
-          Text(`${this.editDriveId > 0 ? this.labels().editPrefix : this.labels().addPrefix}${this.driveTypeInputName()}`)
-            .fontSize(18)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.theme().text)
-          if (this.editDriveId > 0) {
-            Text(`${this.labels().editRecordPrefix}${this.editDriveId}`)
-              .fontSize(13)
-              .fontColor(this.theme().mutedText)
-              .margin({ top: 6 })
-          }
+      Column() {
+        // --- Exact Android `activity_drive.xml` Top Bar ---
+        Row({ space: 8 }) {
           Row() {
-            Button(this.labels().local)
-              .height(36)
-              .layoutWeight(1)
-              .backgroundColor(this.driveTypeInput === DriveType.LOCAL ? this.theme().primary : this.theme().cardActiveBg)
-              .onClick(() => this.driveTypeInput = DriveType.LOCAL)
-            Button(this.labels().alist)
-              .height(36)
-              .layoutWeight(1)
-              .margin({ left: 10 })
-              .backgroundColor(this.driveTypeInput === DriveType.ALISTWEB ? this.theme().primary : this.theme().cardActiveBg)
-              .onClick(() => this.driveTypeInput = DriveType.ALISTWEB)
-            Button(this.labels().webDav)
-              .height(36)
-              .layoutWeight(1)
-              .margin({ left: 10 })
-              .backgroundColor(this.driveTypeInput === DriveType.WEBDAV ? this.theme().primary : this.theme().cardActiveBg)
-              .onClick(() => this.driveTypeInput = DriveType.WEBDAV)
+            Image($r('app.media.v_back')).width(18).height(18).fillColor('#FFFFFF')
           }
-          .margin({ top: 12 })
-          TextInput({
-            text: this.nameInput,
-            placeholder: this.driveTypeInput === DriveType.LOCAL ? this.labels().namePlaceholderLocal : this.labels().namePlaceholder
-          })
-            .height(44)
-            .fontSize(15)
-            .margin({ top: 12 })
-            .onChange((value: string) => this.nameInput = value)
-          if (this.driveTypeInput !== DriveType.LOCAL) {
-            TextInput({
-              text: this.urlInput,
-              placeholder: this.driveTypeInput === DriveType.WEBDAV
-                ? this.labels().urlPlaceholderWebDav
-                : this.labels().urlPlaceholderAlist
-            })
-              .height(44)
-              .fontSize(15)
-              .margin({ top: 10 })
-              .onChange((value: string) => this.urlInput = value)
-            if (this.driveTypeInput === DriveType.WEBDAV) {
-              TextInput({ text: this.usernameInput, placeholder: this.labels().usernamePlaceholder })
-                .height(44)
-                .fontSize(15)
-                .margin({ top: 10 })
-                .onChange((value: string) => this.usernameInput = value)
-            }
-            TextInput({
-              text: this.passwordInput,
-              placeholder: this.driveTypeInput === DriveType.WEBDAV ? this.labels().passwordPlaceholderWebDav : this.labels().passwordPlaceholderAlist
-            })
-              .height(44)
-              .fontSize(15)
-              .margin({ top: 10 })
-              .onChange((value: string) => this.passwordInput = value)
-            TextInput({ text: this.initPathInput, placeholder: this.labels().initPathPlaceholder })
-              .height(44)
-              .fontSize(15)
-              .margin({ top: 10 })
-              .onChange((value: string) => this.initPathInput = value)
-          } else {
-            Text(this.labels().sandboxNotice)
-              .fontSize(12)
-              .fontColor(this.theme().mutedText)
-              .margin({ top: 10 })
-          }
-          Row() {
-            Button(this.editDriveId > 0 ? this.labels().saveEdit : this.labels().saveAndOpen)
-              .height(42)
-              .layoutWeight(1)
-              .onClick(() => this.saveDrive())
-            Button(this.labels().clear)
-              .height(42)
-              .margin({ left: 10 })
-              .onClick(() => this.resetEditor())
-          }
-          .margin({ top: 12 })
-        }
-        .width(360)
-        .padding(18)
-        .backgroundColor(this.theme().fieldBg)
-        .borderRadius(14)
-
-        Column() {
-          Row() {
-            Text(this.browserTitle())
-              .fontSize(18)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.theme().text)
-              .layoutWeight(1)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width(34).height(34).justifyContent(FlexAlign.Center)
+          .backgroundColor('#55000000').borderRadius(17)
+          .onClick(() => {
             if (this.selectedDrive !== null) {
-              Button(this.labels().parent)
-                .height(38)
-                .onClick(() => this.goUp())
-            }
-          }
-          .width('100%')
-
-          if (this.selectedDrive === null) {
-            if (this.drives.length === 0) {
-              Text(this.labels().emptyDrives)
-                .fontSize(16)
-                .fontColor(this.theme().mutedText)
-                .margin({ top: 24 })
+              this.goUp();
             } else {
-              List() {
-                ForEach(this.drives, (drive: StorageDrive) => {
-                  ListItem() {
-                    Row() {
-                      Column() {
-                        Text(drive.name)
-                          .fontSize(18)
-                          .fontColor(this.theme().text)
-                          .maxLines(1)
-                          .textOverflow({ overflow: TextOverflow.Ellipsis })
-                        Text(this.driveTypeName(drive.type))
-                          .fontSize(13)
-                          .fontColor(this.theme().mutedText)
-                          .margin({ top: 5 })
-                      }
-                      .alignItems(HorizontalAlign.Start)
-                      .layoutWeight(1)
-                      Button(this.labels().open)
-                        .height(36)
-                        .onClick(() => this.openDrive(drive))
-                      Button(this.labels().edit)
-                        .height(36)
-                        .margin({ left: 10 })
-                        .onClick(() => this.editDrive(drive))
-                      Button(this.labels().delete)
-                        .height(36)
-                        .margin({ left: 10 })
-                        .backgroundColor('#7f1d1d')
-                        .onClick(() => this.deleteDrive(drive))
-                    }
-                    .width('100%')
-                    .padding(14)
-                    .backgroundColor(this.theme().cardBg)
-                    .borderRadius(12)
-                  }
-                  .margin({ top: 12 })
-                }, (drive: StorageDrive) => `${drive.id}`)
-              }
-              .layoutWeight(1)
-              .margin({ top: 12 })
+              router.back();
             }
-          } else {
-            Row() {
-              TextInput({ text: this.searchKeyword, placeholder: this.labels().searchPlaceholder })
-                .height(40)
-                .fontSize(14)
-                .layoutWeight(1)
-                .onChange((value: string) => this.updateSearchKeyword(value))
-              Button(this.labels().clear)
-                .height(40)
-                .margin({ left: 10 })
-                .enabled(this.searchKeyword.trim().length > 0)
-                .onClick(() => this.clearSearchKeyword())
-            }
-            .width('100%')
-            .margin({ top: 12 })
-          }
+          })
 
-          if (this.selectedDrive !== null && this.loading) {
-            Column() {
-              LoadingProgress().width(48).height(48).color(this.theme().primarySoft)
-              Text(this.labels().loading)
-                .fontSize(15)
-                .fontColor(this.theme().mutedText)
-                .margin({ top: 12 })
-            }
-            .layoutWeight(1)
-            .justifyContent(FlexAlign.Center)
-          } else if (this.selectedDrive !== null && this.items.length === 0) {
-            Text(this.allItems.length > 0 ? this.labels().noMatch : this.labels().emptyDir)
-              .fontSize(16)
-              .fontColor(this.theme().mutedText)
-              .margin({ top: 24 })
-          } else if (this.selectedDrive !== null) {
-            List() {
-              ForEach(this.items, (item: DriveFileItem) => {
-                ListItem() {
-                  Row() {
-                    Text(item.isFile ? '>' : '[D]')
-                      .fontSize(20)
-                      .fontColor(item.isFile ? this.theme().primarySoft : '#fbbf24')
-                      .width(34)
-                    Column() {
-                      Text(item.name)
-                        .fontSize(17)
-                        .fontColor(this.theme().text)
-                        .maxLines(1)
-                        .textOverflow({ overflow: TextOverflow.Ellipsis })
-                      Text(`${item.isFile ? item.fileType : this.labels().folderBadge} ${driveService.formatTime(item.lastModified)}`)
-                        .fontSize(12)
-                        .fontColor(this.theme().mutedText)
-                        .margin({ top: 5 })
-                    }
-                    .alignItems(HorizontalAlign.Start)
-                    .layoutWeight(1)
-                    Text(item.isFile ? (driveService.isVideoFile(item) ? this.labels().play : this.labels().file) : this.labels().enterFolder)
-                      .fontSize(14)
-                      .fontColor(this.theme().primarySoft)
-                  }
-                  .width('100%')
-                  .padding(14)
-                  .backgroundColor(this.theme().cardBg)
-                  .borderRadius(12)
-                  .onClick(() => this.openItem(item))
-                }
-                .margin({ top: 10 })
-              }, (item: DriveFileItem) => item.path)
-            }
-            .layoutWeight(1)
-            .margin({ top: 12 })
+          Row().width(4).height(24).backgroundColor(this.theme().primary).borderRadius(2)
+          Text(this.selectedDrive !== null ? `${this.selectedDrive.name}  ${this.currentPath}` : this.labels().title)
+            .fontSize(20).fontWeight(FontWeight.Bold).fontColor('#FFFFFF')
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+
+          if (this.selectedDrive !== null) {
+            this.toolbarBtn($r('app.media.icon_home'), false, () => {
+              this.selectedDrive = null;
+              this.items = [];
+              this.allItems = [];
+            })
+            this.toolbarBtn($r('app.media.icon_sort'), false, async () => {
+              this.sortType = (this.sortType + 1) % 4;
+              await settingsStore.put(HawkConfig.STORAGE_DRIVE_SORT, this.sortType);
+              this.allItems = driveService.sortItems(this.allItems, this.sortType);
+              this.applySearchFilter();
+              promptAction.showToast({ message: `已切换排序方式 (${this.sortType + 1}/4)` });
+            })
           }
+          this.toolbarBtn($r('app.media.icon_film'), false, () => this.pickLocalVideo())
+          this.toolbarBtn($r('app.media.icon_circle_plus'), false, () => this.openAddModal())
+          this.toolbarBtn($r('app.media.icon_trash_solid'), this.deleteMode, () => this.deleteMode = !this.deleteMode)
         }
-        .layoutWeight(1)
-        .height('100%')
-        .margin({ left: 18 })
-        .padding(18)
-        .backgroundColor(this.theme().fieldBg)
-        .borderRadius(14)
+        .width('100%')
+        .padding({ left: 24, right: 24, top: 14, bottom: 8 })
+        .alignItems(VerticalAlign.Center)
+
+        if (this.selectedDrive !== null) {
+          Row({ space: 8 }) {
+            TextInput({ text: this.searchKeyword, placeholder: '过滤当前目录文件名...' })
+              .height(34).layoutWeight(1).fontSize(13).fontColor('#FFFFFF').placeholderColor('#80FFFFFF')
+              .backgroundColor('#66000000').borderRadius(8)
+              .onChange((v: string) => {
+                this.searchKeyword = v;
+                this.applySearchFilter();
+              })
+            if (this.statusText.length > 0) {
+              Text(this.statusText).fontSize(12).fontColor('#CCFFFFFF')
+            }
+          }
+          .width('100%').padding({ left: 24, right: 24, bottom: 8 })
+        }
+
+        // --- Full-width Android Drive / File Grid (`mGridView`) ---
+        if (this.selectedDrive === null) {
+          if (this.drives.length === 0) {
+            Column({ space: 10 }) {
+              Image($r('app.media.icon_drive')).width(52).height(52).fillColor('#80FFFFFF')
+              Text('暂无挂载网盘，点击右上角 + 添加 Alist / WebDAV / 本地目录，或点击影片图标直接选本地视频')
+                .fontSize(14).fontColor('#CCFFFFFF').textAlign(TextAlign.Center)
+            }
+            .width('100%').layoutWeight(1).justifyContent(FlexAlign.Center).padding(24)
+          } else {
+            Grid() {
+              ForEach(this.drives, (d: StorageDrive) => {
+                GridItem() {
+                  Column({ space: 8 }) {
+                    Image(this.driveIcon(d.type)).width(40).height(40).fillColor('#FFFFFF')
+                    Text(d.name).fontSize(14).fontWeight(FontWeight.Medium).fontColor('#FFFFFF')
+                      .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                    Text(d.type === DriveType.ALISTWEB ? 'Alist' : (d.type === DriveType.WEBDAV ? 'WebDAV' : '本地目录'))
+                      .fontSize(11).fontColor(this.deleteMode ? '#FCA5A5' : '#99FFFFFF')
+                  }
+                  .width('100%').height(114).justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center)
+                  .padding(10)
+                  .backgroundColor(this.deleteMode ? '#80601216' : '#803D3D3D')
+                  .borderRadius(10)
+                  .border(this.deleteMode ? { width: 1.5, color: '#EF4444' } : { width: 0 })
+                  .onClick(() => this.openDrive(d))
+                }
+              }, (d: StorageDrive) => `${d.id}`)
+            }
+            .columnsTemplate('1fr 1fr 1fr 1fr')
+            .columnsGap(12).rowsGap(12)
+            .width('100%').layoutWeight(1).padding({ left: 24, right: 24, top: 6, bottom: 16 })
+          }
+        } else {
+          Grid() {
+            ForEach(this.items, (item: DriveFileItem, idx: number) => {
+              GridItem() {
+                Row({ space: 10 }) {
+                  Image(!item.isFile ? $r('app.media.icon_folder') : (driveService.isVideoFile(item) ? $r('app.media.icon_film') : $r('app.media.icon_file')))
+                    .width(28).height(28).fillColor(!item.isFile ? '#FCD34D' : (driveService.isVideoFile(item) ? this.theme().primary : '#CCFFFFFF'))
+                  Column({ space: 2 }) {
+                    Text(item.name).fontSize(13).fontColor('#FFFFFF').maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+                    Text(!item.isFile ? '文件夹' : (driveService.isVideoFile(item) ? '视频' : '文件')).fontSize(11).fontColor('#99FFFFFF')
+                  }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+                }
+                .width('100%').height(62).padding({ left: 12, right: 12 })
+                .backgroundColor('#803D3D3D').borderRadius(8)
+                .alignItems(VerticalAlign.Center)
+                .onClick(() => this.openFileOrDir(item))
+              }
+            }, (item: DriveFileItem, idx: number) => `${item.path}_${idx}`)
+          }
+          .columnsTemplate('1fr 1fr 1fr')
+          .columnsGap(10).rowsGap(10)
+          .width('100%').layoutWeight(1).padding({ left: 24, right: 24, bottom: 16 })
+        }
       }
       .width('100%')
-      .layoutWeight(1)
-      .margin({ top: 18 })
+      .height('100%')
+
+      // --- Add Drive Modal (`dialog_alistdrive` / `dialog_webdav`) ---
+      if (this.addDialogVisible) {
+        Stack({ alignContent: Alignment.Center }) {
+          Column().width('100%').height('100%').backgroundColor('#80000000').onClick(() => this.addDialogVisible = false)
+          Column({ space: 10 }) {
+            Text('添加网盘 / 本地目录').fontSize(17).fontWeight(FontWeight.Bold).fontColor('#FFFFFF').width('100%')
+            Row({ space: 8 }) {
+              Button('Alist').height(32).layoutWeight(1)
+                .backgroundColor(this.driveTypeInput === DriveType.ALISTWEB ? this.theme().primary : '#803D3D3D').fontColor('#FFFFFF')
+                .onClick(() => this.driveTypeInput = DriveType.ALISTWEB)
+              Button('WebDAV').height(32).layoutWeight(1)
+                .backgroundColor(this.driveTypeInput === DriveType.WEBDAV ? this.theme().primary : '#803D3D3D').fontColor('#FFFFFF')
+                .onClick(() => this.driveTypeInput = DriveType.WEBDAV)
+              Button('本地目录').height(32).layoutWeight(1)
+                .backgroundColor(this.driveTypeInput === DriveType.LOCAL ? this.theme().primary : '#803D3D3D').fontColor('#FFFFFF')
+                .onClick(() => this.driveTypeInput = DriveType.LOCAL)
+            }.width('100%')
+
+            TextInput({ text: this.nameInput, placeholder: this.driveTypeInput === DriveType.LOCAL ? '本地目录路径' : '名称' })
+              .height(38).width('100%').fontSize(13).fontColor('#FFFFFF').placeholderColor('#80FFFFFF')
+              .backgroundColor('#66000000').borderRadius(6)
+              .onChange((v: string) => this.nameInput = v)
+
+            if (this.driveTypeInput !== DriveType.LOCAL) {
+              TextInput({ text: this.urlInput, placeholder: '服务器地址 (http(s)://...)' })
+                .height(38).width('100%').fontSize(13).fontColor('#FFFFFF').placeholderColor('#80FFFFFF')
+                .backgroundColor('#66000000').borderRadius(6)
+                .onChange((v: string) => this.urlInput = v)
+              Row({ space: 8 }) {
+                if (this.driveTypeInput === DriveType.WEBDAV) {
+                  TextInput({ text: this.usernameInput, placeholder: '用户名' })
+                    .height(38).layoutWeight(1).fontSize(13).fontColor('#FFFFFF').placeholderColor('#80FFFFFF')
+                    .backgroundColor('#66000000').borderRadius(6)
+                    .onChange((v: string) => this.usernameInput = v)
+                }
+                TextInput({ text: this.passwordInput, placeholder: '密码 (可选)' })
+                  .height(38).layoutWeight(1).fontSize(13).fontColor('#FFFFFF').placeholderColor('#80FFFFFF')
+                  .backgroundColor('#66000000').borderRadius(6)
+                  .onChange((v: string) => this.passwordInput = v)
+              }.width('100%')
+              TextInput({ text: this.initPathInput, placeholder: '初始路径 (默认 /)' })
+                .height(38).width('100%').fontSize(13).fontColor('#FFFFFF').placeholderColor('#80FFFFFF')
+                .backgroundColor('#66000000').borderRadius(6)
+                .onChange((v: string) => this.initPathInput = v)
+            }
+
+            Row({ space: 10 }) {
+              Button('取消').height(36).layoutWeight(1).backgroundColor('#803D3D3D').fontColor('#FFFFFF')
+                .onClick(() => this.addDialogVisible = false)
+              Button('保存').height(36).layoutWeight(1).backgroundColor(this.theme().primary).fontColor('#FFFFFF')
+                .onClick(() => this.saveDrive())
+            }.width('100%').margin({ top: 4 })
+          }
+          .width('56%').padding(20)
+          .backgroundColor(this.theme().dialogBg).borderRadius(12).border({ width: 1, color: '#33FFFFFF' })
+        }.width('100%').height('100%')
+      }
     }
     .width('100%')
     .height('100%')
-    .padding(40)
-    .backgroundColor(this.theme().pageBg)
   }
 }
