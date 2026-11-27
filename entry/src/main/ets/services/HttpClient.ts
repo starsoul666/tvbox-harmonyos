@@ -1,6 +1,7 @@
 import http from '@ohos.net.http';
 import { HawkConfig } from '../constants/HawkConfig';
 import { DnsUrls } from '../constants/AppDefaults';
+import { sanitizeRequestUrl } from '../utils/UrlUtil';
 import { settingsStore } from './SettingsStore';
 
 export interface HttpHeaders {
@@ -76,7 +77,8 @@ export class HttpClient {
       method,
       header,
       readTimeout: 30000,
-      connectTimeout: 10000
+      connectTimeout: 10000,
+      maxLimit: 20 * 1024 * 1024
     };
     if (body !== undefined) {
       options.extraData = body;
@@ -101,9 +103,10 @@ export class HttpClient {
   async getText(url: string, headers?: HttpHeaders): Promise<string> {
     const request = http.createHttp();
     try {
-      const response = await request.request(url,
-        this.buildOptions(http.RequestMethod.GET, headers || {}, undefined, undefined));
-      return response.result.toString();
+      const options = this.buildOptions(http.RequestMethod.GET, headers || {}, undefined, undefined);
+      options.expectDataType = http.HttpDataType.STRING;
+      const response = await request.request(sanitizeRequestUrl(url), options);
+      return typeof response.result === 'string' ? response.result : response.result.toString();
     } finally {
       request.destroy();
     }
@@ -114,7 +117,7 @@ export class HttpClient {
     try {
       const options = this.buildOptions(http.RequestMethod.GET, headers || {}, undefined, undefined);
       options.expectDataType = http.HttpDataType.ARRAY_BUFFER;
-      const response = await request.request(url, options);
+      const response = await request.request(sanitizeRequestUrl(url), options);
       if (response.result instanceof ArrayBuffer) {
         return response.result;
       }
@@ -132,11 +135,12 @@ export class HttpClient {
   async postJsonText(url: string, body: Record<string, unknown>, headers?: HttpHeaders): Promise<string> {
     const request = http.createHttp();
     try {
-      const response = await request.request(url,
-        this.buildOptions(http.RequestMethod.POST,
-          { 'Accept': 'application/json, text/plain, */*', 'Content-Type': 'application/json;charset=UTF-8', ...(headers || {}) },
-          undefined, body));
-      return response.result.toString();
+      const options = this.buildOptions(http.RequestMethod.POST,
+        { 'Accept': 'application/json, text/plain, */*', 'Content-Type': 'application/json;charset=UTF-8', ...(headers || {}) },
+        undefined, body);
+      options.expectDataType = http.HttpDataType.STRING;
+      const response = await request.request(sanitizeRequestUrl(url), options);
+      return typeof response.result === 'string' ? response.result : response.result.toString();
     } finally {
       request.destroy();
     }
@@ -150,11 +154,12 @@ export class HttpClient {
   async postFormText(url: string, body: Record<string, string>, headers?: HttpHeaders): Promise<string> {
     const request = http.createHttp();
     try {
-      const response = await request.request(url,
-        this.buildOptions(http.RequestMethod.POST,
-          { 'Accept': '*/*', 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8', ...(headers || {}) },
-          this.encodeForm(body), undefined));
-      return response.result.toString();
+      const options = this.buildOptions(http.RequestMethod.POST,
+        { 'Accept': '*/*', 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8', ...(headers || {}) },
+        this.encodeForm(body), undefined);
+      options.expectDataType = http.HttpDataType.STRING;
+      const response = await request.request(sanitizeRequestUrl(url), options);
+      return typeof response.result === 'string' ? response.result : response.result.toString();
     } finally {
       request.destroy();
     }
@@ -163,11 +168,12 @@ export class HttpClient {
   async requestText(method: string, url: string, headers?: HttpHeaders, body: string = ''): Promise<string> {
     const request = http.createHttp();
     try {
-      const response = await request.request(url,
-        this.buildOptions(method as http.RequestMethod,
-          { 'Accept': '*/*', ...(headers || {}) },
-          body, undefined));
-      return response.result.toString();
+      const options = this.buildOptions(method as http.RequestMethod,
+        { 'Accept': '*/*', ...(headers || {}) },
+        body, undefined);
+      options.expectDataType = http.HttpDataType.STRING;
+      const response = await request.request(sanitizeRequestUrl(url), options);
+      return typeof response.result === 'string' ? response.result : response.result.toString();
     } finally {
       request.destroy();
     }

@@ -110,8 +110,8 @@ export class SourceService {
   async getCategoryList(source: SourceBean, typeId: string, page: number,
     filterSelect: Record<string, string> = {}): Promise<SearchResult> {
     if (jsSpiderService.isJsSource(source)) {
-      const hasFilters = Object.keys(filterSelect).length > 0;
-      const raw = await jsSpiderService.categoryContent(source, typeId, `${page}`, hasFilters, filterSelect);
+      // Android `SourceViewModel.getList()` always passes `filter = true` so drpy2 merges `filter_def`.
+      const raw = await jsSpiderService.categoryContent(source, typeId, `${page}`, true, filterSelect);
       const root = raw.trim().length > 0 ? asRecord(parseJson(raw)) : {};
       return this.parseSearchResult(root, source.key);
     }
@@ -383,8 +383,10 @@ export class SourceService {
   }
 
   parseVodList(root: Record<string, JsonNode>, sourceKey: string): VodInfo[] {
+    // Match Android `AbsJson.toAbsXml()`: allow items with empty `vod_id` (e.g. Douban drpy.js),
+    // which trigger FastSearch by title on click.
     return asArray(root['list']).map((item: JsonNode): VodInfo => this.parseVodInfo(asRecord(item), sourceKey))
-      .filter((item: VodInfo) => item.id.length > 0 && item.name.length > 0);
+      .filter((item: VodInfo) => item.name.length > 0);
   }
 
   parseVodInfo(obj: Record<string, JsonNode>, sourceKey: string): VodInfo {
@@ -436,6 +438,10 @@ export class SourceService {
 
   private assertSupportedApiSource(source: SourceBean): void {
     if (source.type === 3 && !jsSpiderService.isJsSource(source)) {
+      const lower = source.api.trim().toLowerCase();
+      if (lower.endsWith('.py') || lower.includes('.py?')) {
+        throw new Error(`Python 爬虫 (${source.name}) 暂不支持在鸿蒙运行，请切换 JS 爬虫或 API 源`);
+      }
       throw new Error(`Android DEX/JAR 爬虫 (${source.api}) 无法在鸿蒙运行，请使用 JS 爬虫或 API 源`);
     }
     if (source.type !== 0 && source.type !== 1 && source.type !== 4 && !jsSpiderService.isJsSource(source)) {
@@ -511,18 +517,40 @@ export class SourceService {
   }
 
   private appendQuery(baseUrl: string, params: Record<string, string>): string {
+    const qIdx = baseUrl.indexOf('?');
+    const pathPart = qIdx >= 0 ? baseUrl.substring(0, qIdx) : baseUrl;
+    const existingQuery = qIdx >= 0 ? baseUrl.substring(qIdx + 1) : '';
+    const merged: Record<string, string> = {};
+    if (existingQuery.length > 0) {
+      for (const pair of existingQuery.split('&')) {
+        if (pair.length === 0) {
+          continue;
+        }
+        const eq = pair.indexOf('=');
+        if (eq > 0) {
+          const k = pair.substring(0, eq);
+          const v = pair.substring(eq + 1);
+          merged[k] = v;
+        }
+      }
+    }
     const parts: string[] = [];
-    Object.keys(params).forEach((key: string) => {
+    const overrideKeys = Object.keys(params);
+    for (const k of Object.keys(merged)) {
+      if (!overrideKeys.includes(k)) {
+        parts.push(`${k}=${merged[k]}`);
+      }
+    }
+    for (const key of overrideKeys) {
       const value = params[key];
       if (value !== undefined && value !== '') {
         parts.push(`${encodeURIComponent(key)}=${encodeURIComponent(value)}`);
       }
-    });
-    if (parts.length === 0) {
-      return baseUrl;
     }
-    const joiner = baseUrl.includes('?') ? '&' : '?';
-    return `${baseUrl}${joiner}${parts.join('&')}`;
+    if (parts.length === 0) {
+      return pathPart;
+    }
+    return `${pathPart}?${parts.join('&')}`;
   }
 
   private parseXmlHomeContent(xml: string, sourceKey: string): SourceHomeContent {
@@ -565,7 +593,7 @@ export class SourceService {
     let match = videoRegex.exec(xml);
     while (match !== null) {
       const vod = this.parseXmlVideo(match[1], sourceKey);
-      if (vod.id.length > 0 && vod.name.length > 0) {
+      if (vod.name.length > 0) {
         result.push(vod);
       }
       match = videoRegex.exec(xml);

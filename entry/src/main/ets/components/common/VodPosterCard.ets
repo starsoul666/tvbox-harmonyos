@@ -1,4 +1,6 @@
 import { VodInfo } from '../../models/TvBoxModels';
+import { localServerService } from '../../services/LocalServerService';
+import { resolveImageDisplayUrl } from '../../utils/UrlUtil';
 
 /**
  * 1:1 Android `item_user_hot_vod.xml` / `item_grid.xml` poster card:
@@ -49,11 +51,16 @@ export struct VodPosterCard {
     return '';
   }
 
+  private displayPicUrl(): string {
+    const proxyBase = localServerService.isRunning() ? localServerService.getLocalBaseUrl() : '';
+    return resolveImageDisplayUrl(this.item.pic, proxyBase);
+  }
+
   build() {
     Stack({ alignContent: Alignment.Bottom }) {
       // Poster image or fallback film icon
-      if (this.item.pic !== undefined && this.item.pic.length > 0) {
-        Image(this.item.pic)
+      if (this.displayPicUrl().length > 0) {
+        Image(this.displayPicUrl())
           .width('100%')
           .height('100%')
           .objectFit(ImageFit.Cover)

@@ -10,6 +10,7 @@ import { SourceBean } from '../models/TvBoxModels';
 import { md5Hex } from '../utils/HashUtil';
 import { s2t, t2s } from '../utils/ChineseTransUtil';
 import { asArray, asRecord, JsonNode, safeNumber, safeString } from '../utils/JsonUtil';
+import { parseHeaderAnnotatedUrl, sanitizeRequestUrl } from '../utils/UrlUtil';
 import { HttpClient } from './HttpClient';
 import { HttpResponseData, localServerService } from './LocalServerService';
 import { settingsStore } from './SettingsStore';
@@ -72,11 +73,14 @@ export class JsSpiderService {
     localServerService.registerProxyHandler('js', (params: Record<string, string>) => {
       return this.handleProxyRequest(params);
     });
+    localServerService.registerProxyHandler('img', (params: Record<string, string>) => {
+      return this.handleImageProxyRequest(params);
+    });
   }
 
   /**
    * Determines whether a `type === 3` SourceBean should run on the QuickJS Spider engine.
-   * Excludes Android Java DEX spiders (`csp_*` without a JS URL).
+   * Excludes Android Java DEX spiders (`csp_*`) and Python spiders (`*.py`).
    */
   isJsSource(source: SourceBean): boolean {
     if (source.type !== 3) {
@@ -86,7 +90,7 @@ export class JsSpiderService {
     if (api.length === 0) {
       return false;
     }
-    if (api.startsWith('csp_')) {
+    if (api.startsWith('csp_') || api.endsWith('.py') || api.includes('.py?')) {
       return false;
     }
     return api.includes('.js') ||
@@ -555,7 +559,8 @@ export class JsSpiderService {
   // Spider HTTP Bridge (1:1 Android Connect.java + Req.java)
   // -------------------------------------------------------------------------
   private async handleSpiderHttp(url: string, options: Record<string, JsonNode>): Promise<string> {
-    if (url.length === 0) {
+    const safeUrl = sanitizeRequestUrl(url);
+    if (safeUrl.length === 0) {
       return JSON.stringify({ headers: {}, content: '' });
     }
     const methodRaw = safeString(options, 'method', 'get').toLowerCase();
@@ -563,19 +568,25 @@ export class JsSpiderService {
     const bufferMode = safeNumber(options, 'buffer', 0);
     const postType = safeString(options, 'postType', 'json').toLowerCase();
     const reqHeadersObj = asRecord(options['headers']);
-    const headers: Record<string, string> = {
-      'User-Agent': 'okhttp/3.15'
-    };
+    const headers: Record<string, string> = {};
+    let hasUserAgent = false;
     let charset = 'utf-8';
     for (const k of Object.keys(reqHeadersObj)) {
       const v = String(reqHeadersObj[k]);
       headers[k] = v;
-      if (k.toLowerCase() === 'content-type' && v.toLowerCase().includes('charset=')) {
+      const lower = k.toLowerCase();
+      if (lower === 'user-agent') {
+        hasUserAgent = true;
+      }
+      if (lower === 'content-type' && v.toLowerCase().includes('charset=')) {
         const match = /charset=([^;\s]+)/i.exec(v);
         if (match !== null) {
           charset = match[1].trim().toLowerCase();
         }
       }
+    }
+    if (!hasUserAgent) {
+      headers['User-Agent'] = 'okhttp/3.15';
     }
 
     let method = http.RequestMethod.GET;
@@ -628,6 +639,7 @@ export class JsSpiderService {
         header: headers,
         readTimeout: timeout > 0 ? timeout : 10000,
         connectTimeout: timeout > 0 ? timeout : 10000,
+        maxLimit: 20 * 1024 * 1024,
         expectDataType: http.HttpDataType.ARRAY_BUFFER
       };
       if (extraData !== undefined) {
@@ -640,7 +652,7 @@ export class JsSpiderService {
         }
       }
 
-      const resp = await req.request(url, httpOpts);
+      const resp = await req.request(safeUrl, httpOpts);
       const resHeaders: Record<string, string | string[]> = {};
       if (resp.header !== undefined && typeof resp.header === 'object') {
         const rawH = resp.header as Record<string, Object>;
@@ -781,6 +793,50 @@ export class JsSpiderService {
       return { status, contentType, body: String(rawBody) };
     } catch (_error) {
       return { status: 500, contentType: 'text/plain; charset=utf-8', body: 'JS proxy error' };
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Header-Annotated Poster Image Proxy (`/proxy?do=img&raw=...`)
+  // -------------------------------------------------------------------------
+  private async handleImageProxyRequest(params: Record<string, string>): Promise<HttpResponseData> {
+    const raw = params['raw'] || params['url'] || '';
+    if (raw.length === 0) {
+      return { status: 400, contentType: 'text/plain', body: 'Missing url' };
+    }
+    const parsed = parseHeaderAnnotatedUrl(raw);
+    const targetUrl = sanitizeRequestUrl(parsed.url);
+    if (targetUrl.length === 0) {
+      return { status: 400, contentType: 'text/plain', body: 'Invalid url' };
+    }
+    const req = http.createHttp();
+    try {
+      const resp = await req.request(targetUrl, {
+        method: http.RequestMethod.GET,
+        header: parsed.headers,
+        readTimeout: 15000,
+        connectTimeout: 8000,
+        maxLimit: 10 * 1024 * 1024,
+        expectDataType: http.HttpDataType.ARRAY_BUFFER
+      });
+      let contentType = 'image/jpeg';
+      if (resp.header !== undefined && typeof resp.header === 'object') {
+        const rawH = resp.header as Record<string, Object>;
+        for (const k of Object.keys(rawH)) {
+          if (k.toLowerCase() === 'content-type') {
+            contentType = String(rawH[k]);
+            break;
+          }
+        }
+      }
+      if (resp.result instanceof ArrayBuffer && resp.result.byteLength > 0) {
+        return { status: resp.responseCode || 200, contentType, body: resp.result };
+      }
+      return { status: 404, contentType: 'text/plain', body: 'Empty image' };
+    } catch (_error) {
+      return { status: 502, contentType: 'text/plain', body: 'Image fetch failed' };
+    } finally {
+      req.destroy();
     }
   }
 }

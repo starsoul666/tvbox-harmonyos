@@ -960,9 +960,11 @@ struct Home {
                   .width(48)
                   .height(48)
                   .fillColor('#80FFFFFF')
-                Text(this.gridLoading ? '正在加载分类内容...' : '该分类暂无内容')
+                Text(this.gridLoading ? '正在加载分类内容...' : (this.gridStatus.length > 0 ? this.gridStatus : '该分类暂无内容'))
                   .fontSize(14)
                   .fontColor('#B3FFFFFF')
+                  .padding({ left: 24, right: 24 })
+                  .textAlign(TextAlign.Center)
               }
               .width('100%')
               .layoutWeight(1)
@@ -984,7 +986,7 @@ struct Home {
                       }
                     })
                   }
-                }, (vod: VodInfo, idx: number) => `g_${vod.id}_${idx}`)
+                }, (vod: VodInfo, idx: number) => `g_${vod.id}_${vod.name}_${idx}`)
               }
               .columnsTemplate('1fr 1fr 1fr 1fr 1fr')
               .columnsGap(12)

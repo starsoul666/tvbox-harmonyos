@@ -15,6 +15,8 @@ import { settingsStore } from '../services/SettingsStore';
 import { sourceService } from '../services/SourceService';
 import { vodDataStore } from '../services/VodDataStore';
 import { errorMessage } from '../utils/ErrorUtil';
+import { localServerService } from '../services/LocalServerService';
+import { resolveImageDisplayUrl } from '../utils/UrlUtil';
 
 interface SeriesRangeGroup {
   label: string;
@@ -453,7 +455,7 @@ struct Detail {
                 .borderRadius(10)
                 .clip(true)
             } else if (this.vod !== null && this.vod.pic !== undefined && this.vod.pic.length > 0) {
-              Image(this.vod.pic)
+              Image(resolveImageDisplayUrl(this.vod.pic, localServerService.isRunning() ? localServerService.getLocalBaseUrl() : ''))
                 .width('100%')
                 .height('100%')
                 .objectFit(ImageFit.Cover)
