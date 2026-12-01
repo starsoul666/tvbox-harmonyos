@@ -206,7 +206,11 @@ struct Category {
                 accentColor: this.theme().primary,
                 onCardClick: () => {
                   if (vod.id.startsWith('msearch:') || vod.id.length === 0) {
-                    router.pushUrl({ url: 'pages/FastSearch', params: { keyword: vod.name } });
+                    const fastMode = settingsStore.isReady()
+                      ? settingsStore.getSync<boolean>(HawkConfig.FAST_SEARCH_MODE, false)
+                      : false;
+                    const keyword = vod.id.startsWith('msearch:') ? vod.id.substring(8) : vod.name;
+                    router.pushUrl({ url: fastMode ? 'pages/FastSearch' : 'pages/Search', params: { keyword } });
                     return;
                   }
                   router.pushUrl({
@@ -214,7 +218,12 @@ struct Category {
                     params: { sourceKey: this.source?.key || '', vodId: vod.id, vodName: vod.name, vodPic: vod.pic || '' }
                   });
                 },
-                onCardLongPress: () => router.pushUrl({ url: 'pages/FastSearch', params: { keyword: vod.name } })
+                onCardLongPress: () => {
+                  const fastMode = settingsStore.isReady()
+                    ? settingsStore.getSync<boolean>(HawkConfig.FAST_SEARCH_MODE, false)
+                    : false;
+                  router.pushUrl({ url: fastMode ? 'pages/FastSearch' : 'pages/Search', params: { keyword: vod.name } });
+                }
               })
             }
           }, (vod: VodInfo, idx: number) => `cat_${vod.id}_${idx}`)

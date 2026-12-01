@@ -41,6 +41,7 @@ struct SearchPage {
   private suggestTimer: number = -1;
 
   @State keyword: string = '';
+  @State activeKeyword: string = '';
   @State scopeKey: string = '__all__'; // '__all__' | '__home__' | source.key
   @State sources: SourceBean[] = [];
   @State checkedKeys: string[] = [];
@@ -108,8 +109,10 @@ struct SearchPage {
 
     const params = router.getParams() as Record<string, string> | undefined;
     if (params !== undefined && params['keyword'] !== undefined && String(params['keyword']).trim().length > 0) {
-      this.keyword = String(params['keyword']).trim();
-      this.startSearch(this.keyword);
+      const initialKw = String(params['keyword']).trim();
+      // Match Android SearchActivity: run search for the clicked card title while keeping the input clean for new typing.
+      this.keyword = '';
+      this.startSearch(initialKw, false);
     }
 
     this.hotWords = await sourceService.fetchHotSearch();
@@ -174,13 +177,16 @@ struct SearchPage {
     await settingsStore.put(HawkConfig.SEARCH_FILTER_KEY, key);
   }
 
-  async startSearch(rawKeyword: string): Promise<void> {
+  async startSearch(rawKeyword: string, fillInput: boolean = true): Promise<void> {
     const q = rawKeyword.trim();
     if (q.length === 0) {
       promptAction.showToast({ message: '请输入搜索关键词' });
       return;
     }
-    this.keyword = q;
+    this.activeKeyword = q;
+    if (fillInput) {
+      this.keyword = q;
+    }
     vodDataStore.addSearchKeyword(q);
     this.historyWords = vodDataStore.getSearchHistory()
       .map((item: SearchHistoryItem) => item.searchKeyWords)
@@ -247,69 +253,74 @@ struct SearchPage {
       // --- Exact Android Search Layout (`activity_search.xml` + `layout_keyborad.xml`) ---
       // Shows 3 columns (Keypad | Hot/Suggestions | History) before search,
       // and expands to 2 columns (Keypad 31% | 4-col Poster Results 69%) when showing results.
-      Row({ space: 14 }) {
+      Row({ space: 12 }) {
         // Column 1 (Left ~31%): Scope + Input/Filter + Search/Clear + Remote/Delete + 6x6 TV Keypad
-        Column({ space: 8 }) {
+        Column({ space: 6 }) {
           Text(this.scopeLabel())
             .width('100%')
-            .height(36)
-            .fontSize(14)
+            .height(34)
+            .fontSize(13.5)
             .fontWeight(FontWeight.Medium)
             .fontColor('#FFFFFF')
             .textAlign(TextAlign.Center)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .padding({ left: 10, right: 10 })
-            .backgroundColor('#99242426')
-            .borderRadius(8)
+            .backgroundColor('#B3242426')
+            .borderRadius(6)
+            .border({ width: 0.5, color: '#1AFFFFFF' })
             .focusable(true)
             .onClick(() => this.scopeDialogVisible = true)
 
           Row({ space: 6 }) {
             TextInput({ text: this.keyword, placeholder: '请输入要搜索的内容' })
-              .height(38)
+              .height(36)
               .layoutWeight(1)
-              .fontSize(14)
+              .fontSize(13.5)
               .fontColor('#FFFFFF')
-              .placeholderColor('#80FFFFFF')
-              .backgroundColor('#33000000')
-              .borderRadius(8)
-              .border({ width: 1, color: '#80FFFFFF' })
+              .placeholderColor('#B3FFFFFF')
+              .backgroundColor('#40000000')
+              .borderRadius(6)
+              .border({ width: 1, color: '#B3FFFFFF' })
+              .padding({ left: 10, right: 10 })
               .onChange((val: string) => this.onKeywordInputChanged(val))
-              .onSubmit(() => this.startSearch(this.keyword))
+              .onSubmit(() => this.startSearch(this.keyword.trim().length > 0 ? this.keyword : this.activeKeyword))
 
             Row() {
               Image($r('app.media.icon_filter')).width(18).height(18).fillColor('#FFFFFF')
             }
-            .width(38)
-            .height(38)
+            .width(36)
+            .height(36)
             .justifyContent(FlexAlign.Center)
-            .backgroundColor('#99242426')
-            .borderRadius(8)
+            .backgroundColor('#B3242426')
+            .borderRadius(6)
+            .border({ width: 0.5, color: '#1AFFFFFF' })
             .focusable(true)
             .onClick(() => this.sourcePickerVisible = true)
           }.width('100%')
 
-          Row({ space: 8 }) {
+          Row({ space: 6 }) {
             Text('搜索')
-              .height(36)
+              .height(34)
               .layoutWeight(1)
-              .fontSize(14)
+              .fontSize(13.5)
               .fontColor('#FFFFFF')
               .textAlign(TextAlign.Center)
-              .backgroundColor('#99242426')
-              .borderRadius(8)
+              .backgroundColor('#B3242426')
+              .borderRadius(6)
+              .border({ width: 0.5, color: '#1AFFFFFF' })
               .focusable(true)
-              .onClick(() => this.startSearch(this.keyword))
+              .onClick(() => this.startSearch(this.keyword.trim().length > 0 ? this.keyword : this.activeKeyword))
 
             Text('清空')
-              .height(36)
+              .height(34)
               .layoutWeight(1)
-              .fontSize(14)
+              .fontSize(13.5)
               .fontColor('#FFFFFF')
               .textAlign(TextAlign.Center)
-              .backgroundColor('#99242426')
-              .borderRadius(8)
+              .backgroundColor('#B3242426')
+              .borderRadius(6)
+              .border({ width: 0.5, color: '#1AFFFFFF' })
               .focusable(true)
               .onClick(() => {
                 this.keyword = '';
@@ -317,26 +328,28 @@ struct SearchPage {
               })
           }.width('100%')
 
-          Row({ space: 8 }) {
+          Row({ space: 6 }) {
             Text(this.showQrPanel ? '返回键盘' : '远程搜索')
-              .height(36)
+              .height(34)
               .layoutWeight(1)
-              .fontSize(14)
+              .fontSize(13.5)
               .fontColor('#FFFFFF')
               .textAlign(TextAlign.Center)
-              .backgroundColor('#99242426')
-              .borderRadius(8)
+              .backgroundColor('#B3242426')
+              .borderRadius(6)
+              .border({ width: 0.5, color: '#1AFFFFFF' })
               .focusable(true)
               .onClick(() => this.showQrPanel = !this.showQrPanel)
 
             Text('删除')
-              .height(36)
+              .height(34)
               .layoutWeight(1)
-              .fontSize(14)
+              .fontSize(13.5)
               .fontColor('#FFFFFF')
               .textAlign(TextAlign.Center)
-              .backgroundColor('#99242426')
-              .borderRadius(8)
+              .backgroundColor('#B3242426')
+              .borderRadius(6)
+              .border({ width: 0.5, color: '#1AFFFFFF' })
               .focusable(true)
               .onClick(() => {
                 if (this.keyword.length > 0) {
@@ -351,7 +364,7 @@ struct SearchPage {
                 .fontSize(13).fontColor('#E6FFFFFF')
               Column() {
                 QRCode(localServerService.getLanUrl())
-                  .width(146).height(146).color('#000000').backgroundColor('#FFFFFF')
+                  .width(136).height(136).color('#000000').backgroundColor('#FFFFFF')
               }
               .padding(8).backgroundColor('#FFFFFF').borderRadius(8)
               Text(localServerService.getLanUrl())
@@ -359,27 +372,29 @@ struct SearchPage {
             }
             .width('100%').layoutWeight(1).justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center)
           } else {
-            // 6x6 Android TV Keypad (`layout_keyborad.xml`: A-Z, 1-9, 0)
+            // 6x6 Android TV Keypad (`layout_keyborad.xml`: A-Z, 1-9, 0) - equal row heights fit full height cleanly
             Grid() {
               ForEach(TV_KEYPAD_KEYS, (ch: string) => {
                 GridItem() {
                   Text(ch)
                     .width('100%')
-                    .height(36)
-                    .fontSize(15)
+                    .height('100%')
+                    .fontSize(14)
                     .fontWeight(FontWeight.Medium)
-                    .fontColor('#E6FFFFFF')
+                    .fontColor('#F2FFFFFF')
                     .textAlign(TextAlign.Center)
-                    .backgroundColor('#99242426')
-                    .borderRadius(7)
+                    .backgroundColor('#B3242426')
+                    .borderRadius(6)
+                    .border({ width: 0.5, color: '#1AFFFFFF' })
                     .focusable(true)
                     .onClick(() => this.onKeywordInputChanged(this.keyword + ch))
                 }
               }, (ch: string) => ch)
             }
             .columnsTemplate('1fr 1fr 1fr 1fr 1fr 1fr')
-            .columnsGap(6)
-            .rowsGap(6)
+            .rowsTemplate('1fr 1fr 1fr 1fr 1fr 1fr')
+            .columnsGap(5)
+            .rowsGap(5)
             .width('100%')
             .layoutWeight(1)
           }
@@ -450,72 +465,84 @@ struct SearchPage {
               }.width('100%').layoutWeight(1).align(Alignment.TopStart)
             }
           } else {
-            if (this.searching) {
-              Row({ space: 8 }) {
-                Text(`正在搜索 ${this.results.length} 条 (${this.completedCount}/${this.totalCount})`)
-                  .fontSize(12).fontColor('#CCFFFFFF').layoutWeight(1)
-                Text('停止')
-                  .fontSize(12).fontColor('#FFFFFF')
-                  .padding({ left: 10, right: 10, top: 3, bottom: 3 })
-                  .backgroundColor(this.theme().primary).borderRadius(6)
-                  .onClick(() => {
-                    this.searchSeq++;
-                    this.searching = false;
-                  })
-              }.width('100%').alignItems(VerticalAlign.Center)
-            }
-
-            if (this.results.length === 0) {
-              Column() {
-                Text(this.searching ? '正在并发搜索中...' : '未找到相关影片')
-                  .fontSize(14).fontColor('#CCFFFFFF')
-              }.width('100%').layoutWeight(1).justifyContent(FlexAlign.Center)
-            } else if (this.searchView === 1) {
-              // 4-column Poster Grid view (`SEARCH_VIEW = 1`, 1:1 Android screenshot)
-              Grid() {
-                ForEach(this.results, (entry: FlatSearchResult, idx: number) => {
-                  GridItem() {
-                    VodPosterCard({
-                      item: entry.vod,
-                      cardWidth: 0,
-                      cardHeight: 0,
-                      aspectRatioValue: 0.72,
-                      topBadge: entry.sourceName,
-                      titleAlign: TextAlign.Start,
-                      accentColor: this.theme().primary,
-                      onCardClick: () => this.openResult(entry),
-                      onCardLongPress: () => this.openResult(entry)
-                    })
-                  }
-                }, (entry: FlatSearchResult, idx: number) => `sr_${entry.sourceKey}_${entry.vod.id}_${idx}`)
-              }
-              .columnsTemplate('1fr 1fr 1fr 1fr')
-              .columnsGap(8).rowsGap(8)
-              .width('100%').layoutWeight(1)
-            } else {
-              // Compact text list view (`SEARCH_VIEW = 0`, `item_search_lite.xml`)
-              List({ space: 6 }) {
-                ForEach(this.results, (entry: FlatSearchResult, idx: number) => {
-                  ListItem() {
-                    Row({ space: 8 }) {
-                      Text(entry.vod.name)
-                        .fontSize(13).fontColor('#FFFFFF').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
-                      if (entry.vod.note !== undefined && entry.vod.note.length > 0) {
-                        Text(entry.vod.note).fontSize(11).fontColor('#B3FFFFFF').maxLines(1)
-                      }
-                      Text(entry.sourceName)
-                        .fontSize(11).fontColor('#FFFFFF')
-                        .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-                        .backgroundColor(this.theme().primary40).borderRadius(6)
+            Stack({ alignContent: Alignment.BottomEnd }) {
+              if (this.results.length === 0) {
+                Column() {
+                  Text(this.searching
+                    ? `正在搜索「${this.activeKeyword}」(${this.completedCount}/${this.totalCount})...`
+                    : '未找到相关影片')
+                    .fontSize(14).fontColor('#E6FFFFFF')
+                }.width('100%').height('100%').justifyContent(FlexAlign.Center)
+              } else if (this.searchView === 1) {
+                // 4-column Poster Grid view (`SEARCH_VIEW = 1`, flush top-aligned 1:1 with Android screenshot)
+                Grid() {
+                  ForEach(this.results, (entry: FlatSearchResult, idx: number) => {
+                    GridItem() {
+                      VodPosterCard({
+                        item: entry.vod,
+                        cardWidth: 0,
+                        cardHeight: 0,
+                        aspectRatioValue: 0.72,
+                        topBadge: entry.sourceName,
+                        titleAlign: TextAlign.Start,
+                        accentColor: this.theme().primary,
+                        onCardClick: () => this.openResult(entry),
+                        onCardLongPress: () => this.openResult(entry)
+                      })
                     }
-                    .width('100%').padding({ left: 10, right: 10, top: 9, bottom: 9 })
-                    .backgroundColor('#99242426').borderRadius(8)
-                    .onClick(() => this.openResult(entry))
-                  }
-                }, (entry: FlatSearchResult, idx: number) => `sl_${entry.sourceKey}_${entry.vod.id}_${idx}`)
+                  }, (entry: FlatSearchResult, idx: number) => `sr_${entry.sourceKey}_${entry.vod.id}_${idx}`)
+                }
+                .columnsTemplate('1fr 1fr 1fr 1fr')
+                .columnsGap(6).rowsGap(6)
+                .width('100%').height('100%')
+              } else {
+                // Compact text list view (`SEARCH_VIEW = 0`, `item_search_lite.xml`)
+                List({ space: 6 }) {
+                  ForEach(this.results, (entry: FlatSearchResult, idx: number) => {
+                    ListItem() {
+                      Row({ space: 8 }) {
+                        Text(entry.vod.name)
+                          .fontSize(13).fontColor('#FFFFFF').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+                        if (entry.vod.note !== undefined && entry.vod.note.length > 0) {
+                          Text(entry.vod.note).fontSize(11).fontColor('#B3FFFFFF').maxLines(1)
+                        }
+                        Text(entry.sourceName)
+                          .fontSize(11).fontColor('#FFFFFF')
+                          .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                          .backgroundColor(this.theme().primary40).borderRadius(6)
+                      }
+                      .width('100%').padding({ left: 10, right: 10, top: 9, bottom: 9 })
+                      .backgroundColor('#B3242426').borderRadius(6)
+                      .onClick(() => this.openResult(entry))
+                    }
+                  }, (entry: FlatSearchResult, idx: number) => `sl_${entry.sourceKey}_${entry.vod.id}_${idx}`)
+                }
+                .width('100%').height('100%')
               }
-              .width('100%').layoutWeight(1)
+
+              // Non-shifting compact progress badge while background workers are still streaming
+              if (this.searching && this.results.length > 0) {
+                Row({ space: 6 }) {
+                  Text(`${this.completedCount}/${this.totalCount}`)
+                    .fontSize(11).fontColor('#E6FFFFFF')
+                  Text('停止')
+                    .fontSize(11).fontColor('#FFFFFF').fontWeight(FontWeight.Medium)
+                    .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                    .backgroundColor(this.theme().primary).borderRadius(4)
+                    .onClick(() => {
+                      this.searchSeq++;
+                      this.searching = false;
+                    })
+                }
+                .padding({ left: 8, right: 6, top: 4, bottom: 4 })
+                .margin({ right: 6, bottom: 6 })
+                .backgroundColor('#CC181A1E')
+                .borderRadius(6)
+                .border({ width: 0.5, color: '#33FFFFFF' })
+              }
             }
+            .width('100%')
+            .layoutWeight(1)
           }
         }
         .layoutWeight(1)
@@ -523,7 +550,7 @@ struct SearchPage {
       }
       .width('100%')
       .height('100%')
-      .padding({ left: 20, right: 20, top: 14, bottom: 14 })
+      .padding({ left: 24, right: 16, top: 10, bottom: 10 })
 
       // --- Modal 1: Search Scope Selector ---
       if (this.scopeDialogVisible) {

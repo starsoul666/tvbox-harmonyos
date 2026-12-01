@@ -83,9 +83,10 @@ export struct VodPosterCard {
               .fontColor('#FFFFFF')
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .padding({ left: 6, right: 6, top: 2.5, bottom: 2.5 })
+              .padding({ left: 6, right: 6, top: 2, bottom: 2 })
               .backgroundColor('#B3000000')
               .borderRadius(4)
+              .constraintSize({ maxWidth: '88%' })
           }
           if (this.secondaryBadge.length > 0) {
             Text(this.secondaryBadge)
@@ -93,12 +94,12 @@ export struct VodPosterCard {
               .fontColor('#FFFFFF')
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .padding({ left: 6, right: 6, top: 2.5, bottom: 2.5 })
+              .padding({ left: 6, right: 6, top: 2, bottom: 2 })
               .backgroundColor('#B3000000')
               .borderRadius(4)
           }
         }
-        .position({ x: 5, y: 5 })
+        .position({ x: 4, y: 4 })
         .hitTestBehavior(HitTestMode.None)
       }
 
@@ -110,21 +111,22 @@ export struct VodPosterCard {
             .fontColor('#FFFFFF')
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .padding({ left: 6, right: 6, top: 2.5, bottom: 2.5 })
-            .margin({ left: 5, right: 5, bottom: 4 })
+            .padding({ left: 5, right: 5, top: 2, bottom: 2 })
+            .margin({ left: 4, right: 4, bottom: 3 })
             .backgroundColor('#B3000000')
-            .borderRadius(4)
+            .borderRadius(3)
+            .constraintSize({ maxWidth: '92%' })
             .alignSelf(ItemAlign.Start)
         }
         Text(this.item.name)
           .width('100%')
-          .fontSize(13)
+          .fontSize(12.5)
           .fontWeight(FontWeight.Medium)
           .fontColor('#FFFFFF')
           .textAlign(this.titleAlign)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .padding({ left: 7, right: 7, top: 6, bottom: 6 })
+          .padding({ left: 6, right: 6, top: 4, bottom: 5 })
           .backgroundColor('#B3000000')
       }
       .width('100%')
@@ -150,7 +152,7 @@ export struct VodPosterCard {
     .width(this.cardWidth > 0 ? this.cardWidth : '100%')
     .height(this.cardHeight > 0 ? this.cardHeight : undefined)
     .aspectRatio(this.cardHeight > 0 ? undefined : this.aspectRatioValue)
-    .borderRadius(8)
+    .borderRadius(6)
     .clip(true)
     .border({
       width: this.deleteMode ? 1.5 : 0.5,

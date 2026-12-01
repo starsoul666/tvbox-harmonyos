@@ -224,8 +224,10 @@ struct FastSearch {
                   VodPosterCard({
                     item: entry.vod,
                     cardWidth: 0,
-                    cardHeight: 174,
+                    cardHeight: 0,
+                    aspectRatioValue: 0.72,
                     topBadge: entry.sourceName,
+                    titleAlign: TextAlign.Start,
                     accentColor: this.theme().primary,
                     onCardClick: () => {
                       router.pushUrl({
@@ -244,7 +246,7 @@ struct FastSearch {
               }, (entry: FastVodEntry, idx: number) => `fs_${entry.sourceKey}_${entry.vod.id}_${idx}`)
             }
             .columnsTemplate('1fr 1fr 1fr 1fr')
-            .columnsGap(12).rowsGap(12)
+            .columnsGap(8).rowsGap(8)
             .layoutWeight(1).height('100%')
           }
         }

@@ -15,10 +15,13 @@ export default class EntryAbility extends UIAbility {
     windowStage.getMainWindow((winErr, mainWindow) => {
       if (!winErr && mainWindow !== undefined) {
         mainWindow.setWindowKeepScreenOn(true).catch(() => {});
+        mainWindow.setWindowLayoutFullScreen(true).catch(() => {});
+        mainWindow.setWindowSystemBarEnable([]).catch(() => {});
+        mainWindow.setSpecificSystemBarEnabled('navigationIndicator', false).catch(() => {});
         mainWindow.setWindowSystemBarProperties({
-          statusBarColor: '#09090b',
+          statusBarColor: '#00000000',
           statusBarContentColor: '#ffffff',
-          navigationBarColor: '#09090b',
+          navigationBarColor: '#00000000',
           navigationBarContentColor: '#ffffff'
         }).catch(() => {});
       }

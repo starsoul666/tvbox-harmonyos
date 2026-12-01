@@ -1,10 +1,63 @@
 import { MovieSort, SearchResult, SortFilter, SortFilterValue, SourceBean, SourceHomeContent, SourceSearchResult, VodInfo, VodSeries, VodSeriesFlag } from '../models/TvBoxModels';
 import { asArray, asRecord, JsonNode, parseJson, safeNumber, safeString } from '../utils/JsonUtil';
 import { base64Encode } from '../utils/Base64Util';
+import { t2s } from '../utils/ChineseTransUtil';
 import { apiConfigService } from './ApiConfigService';
 import { HttpClient } from './HttpClient';
 import { jsSpiderService } from './JsSpiderService';
 import { errorMessage } from '../utils/ErrorUtil';
+
+function normalizeSearchToken(text: string): string {
+  return t2s(text)
+    .toLowerCase()
+    .replace(/[\s\-_·:：,，.。!！?？/\\|'"‘’“”()（）\[\]【】《》「」<>]+/g, '');
+}
+
+/**
+ * Filters out unrelated fallback listings returned by CMS/spider sources that ignore `wd`.
+ * Matches Android search relevance filtering while preserving Traditional/Simplified variants
+ * and short ASCII pinyin queries (e.g. "SJ" from the TV keypad).
+ */
+export function matchesSearchKeyword(vodName: string, keyword: string): boolean {
+  const rawKey = keyword.trim();
+  if (rawKey.length === 0) {
+    return true;
+  }
+  const normName = normalizeSearchToken(vodName);
+  if (normName.length === 0) {
+    return false;
+  }
+  const normKey = normalizeSearchToken(rawKey);
+  if (normKey.length === 0) {
+    return true;
+  }
+  if (normName.includes(normKey)) {
+    return true;
+  }
+  if (normName.length >= 2 && normKey.includes(normName)) {
+    return true;
+  }
+  const parts = t2s(rawKey).toLowerCase().split(/\s+/).filter((p: string) => p.length > 0);
+  if (parts.length > 1) {
+    let allMatched = true;
+    for (const p of parts) {
+      const np = normalizeSearchToken(p);
+      if (np.length > 0 && !normName.includes(np)) {
+        allMatched = false;
+        break;
+      }
+    }
+    if (allMatched) {
+      return true;
+    }
+  }
+  const isShortAscii = /^[a-z0-9]{1,6}$/.test(normKey);
+  const titleHasCjk = /[\u4e00-\u9fff]/.test(normName);
+  if (isShortAscii && titleHasCjk) {
+    return true;
+  }
+  return false;
+}
 
 class SeriesData {
   flags: VodSeriesFlag[];
@@ -193,26 +246,31 @@ export class SourceService {
   }
 
   private async searchInternal(source: SourceBean, keyword: string, quick: boolean): Promise<SearchResult> {
+    let res: SearchResult;
     if (jsSpiderService.isJsSource(source)) {
       const raw = await jsSpiderService.searchContent(source, keyword, quick);
       const root = raw.trim().length > 0 ? asRecord(parseJson(raw)) : {};
-      return this.parseSearchResult(root, source.key);
+      res = this.parseSearchResult(root, source.key);
+    } else {
+      this.assertSupportedApiSource(source);
+      const params: Record<string, string> = { wd: keyword };
+      if (source.type === 1) {
+        params['ac'] = 'detail';
+      }
+      if (source.type === 4) {
+        params['ac'] = 'detail';
+        params['quick'] = quick ? 'true' : 'false';
+      }
+      const url = this.appendQuery(source.api, params);
+      if (source.type === 0) {
+        res = this.parseXmlSearchResult(await this.httpClient.getText(url), source.key);
+      } else {
+        const root = await this.requestJsonRoot(url);
+        res = this.parseSearchResult(root, source.key);
+      }
     }
-    this.assertSupportedApiSource(source);
-    const params: Record<string, string> = { wd: keyword };
-    if (source.type === 1) {
-      params['ac'] = 'detail';
-    }
-    if (source.type === 4) {
-      params['ac'] = 'detail';
-      params['quick'] = quick ? 'true' : 'false';
-    }
-    const url = this.appendQuery(source.api, params);
-    if (source.type === 0) {
-      return this.parseXmlSearchResult(await this.httpClient.getText(url), source.key);
-    }
-    const root = await this.requestJsonRoot(url);
-    return this.parseSearchResult(root, source.key);
+    res.list = res.list.filter((vod: VodInfo) => matchesSearchKeyword(vod.name, keyword));
+    return res;
   }
 
   async searchAll(keyword: string, quick: boolean = false, onlyKeys?: string[]): Promise<SourceSearchResult[]> {

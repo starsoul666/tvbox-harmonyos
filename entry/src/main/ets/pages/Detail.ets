@@ -1,10 +1,12 @@
 import router from '@ohos.router';
 import promptAction from '@ohos.promptAction';
 import pasteboard from '@ohos.pasteboard';
+import statistics from '@ohos.net.statistics';
 import { HawkConfig } from '../constants/HawkConfig';
 import { SourceSearchResult, VodInfo, VodSeries, VodSeriesFlag } from '../models/TvBoxModels';
 import { AppBackdrop } from '../components/common/AppBackdrop';
 import { PlayerSurface } from '../components/player/PlayerSurface';
+import { SniffResult, WebSniffer } from '../components/player/WebSniffer';
 import { MediaSourceRequest } from '../domain/playback/PlaybackModels';
 import { PlaybackSession } from '../domain/playback/PlaybackSession';
 import { apiConfigService } from '../services/ApiConfigService';
@@ -44,7 +46,10 @@ struct Detail {
   private previewSession: PlaybackSession = new PlaybackSession();
   private previewController: XComponentController = new XComponentController();
   private quickSearchSeq: number = 0;
+  private previewResolveSeq: number = 0;
   private previewClockTimer: number = -1;
+  private lastRxBytes: number = -1;
+  private lastRxTimeMs: number = 0;
 
   @State sourceKey: string = '';
   @State sourceName: string = '';
@@ -63,6 +68,10 @@ struct Detail {
   @State previewPosMs: number = 0;
   @State previewDurMs: number = 0;
   @State previewClock: string = '';
+  @State previewSpeedText: string = '';
+  @State previewSniffUrl: string = '';
+  @State previewSniffHeadersJson: string = '';
+  @State previewClickSelector: string = '';
   @State themeSelect: number = 0;
 
   // Modals
@@ -80,6 +89,9 @@ struct Detail {
     this.updatePreviewClock();
     this.previewClockTimer = setInterval(() => {
       this.updatePreviewClock();
+      if (this.showPreview && this.previewActive) {
+        this.samplePreviewNetSpeed();
+      }
     }, 1000);
     this.previewSession.onTimeUpdate = (posMs: number) => {
       this.previewPosMs = posMs;
@@ -92,11 +104,41 @@ struct Detail {
 
   aboutToDisappear(): void {
     this.quickSearchSeq++;
+    this.previewResolveSeq++;
+    this.previewSniffUrl = '';
     if (this.previewClockTimer !== -1) {
       clearInterval(this.previewClockTimer);
       this.previewClockTimer = -1;
     }
     this.previewSession.release();
+  }
+
+  private samplePreviewNetSpeed(): void {
+    try {
+      statistics.getAllRxBytes().then((bytes: number) => {
+        const now = Date.now();
+        if (this.lastRxBytes >= 0 && bytes >= this.lastRxBytes && now > this.lastRxTimeMs) {
+          const dtSec = (now - this.lastRxTimeMs) / 1000;
+          const bytesPerSec = (bytes - this.lastRxBytes) / dtSec;
+          this.previewSpeedText = this.formatNetSpeed(bytesPerSec);
+        }
+        this.lastRxBytes = bytes;
+        this.lastRxTimeMs = now;
+      }).catch(() => {});
+    } catch (_error) {
+    }
+  }
+
+  private formatNetSpeed(bytesPerSec: number): string {
+    if (!Number.isFinite(bytesPerSec) || bytesPerSec <= 0) {
+      return '';
+    }
+    const mbps = (bytesPerSec * 8) / 1000000;
+    if (mbps >= 1.0) {
+      return `${mbps.toFixed(2)}Mbps`;
+    }
+    const kbps = bytesPerSec / 1024;
+    return `${Math.max(1, Math.round(kbps))}KB/s`;
   }
 
   private updatePreviewClock(): void {
@@ -122,6 +164,17 @@ struct Detail {
   onPageShow(): void {
     if (this.sourceKey.length > 0 && this.vodId.length > 0) {
       this.syncHistoryAndFavorite();
+      if (this.showPreview && this.previewActive) {
+        this.previewSession.play();
+      }
+    }
+  }
+
+  onPageHide(): void {
+    this.previewResolveSeq++;
+    this.previewSniffUrl = '';
+    if (this.previewActive) {
+      this.previewSession.pause();
     }
   }
 
@@ -227,19 +280,83 @@ struct Detail {
     if (eps.length === 0) {
       return;
     }
+    const seq = ++this.previewResolveSeq;
+    this.previewSniffUrl = '';
+    this.previewSpeedText = '';
+    this.lastRxBytes = -1;
     const idx = this.selectedFlag === this.lastPlayedFlag && this.lastPlayedIndex >= 0 && this.lastPlayedIndex < eps.length
       ? this.lastPlayedIndex
       : 0;
     const ep = eps[idx];
     try {
       const resolved = await playbackService.resolve(this.sourceKey, this.selectedFlag, ep.url);
+      if (seq !== this.previewResolveSeq) {
+        return;
+      }
       if (resolved.url.length > 0) {
         this.previewActive = true;
         await this.previewSession.setSource(new MediaSourceRequest(resolved.url, resolved.headers || {}, 0));
+      } else if (resolved.sniffUrl !== undefined && resolved.sniffUrl.length > 0) {
+        const src = apiConfigService.state.sourceBeanList[this.sourceKey];
+        this.previewClickSelector = src !== undefined ? src.clickSelector : '';
+        this.previewSniffHeadersJson = JSON.stringify(resolved.sniffHeaders || {});
+        this.previewSniffUrl = resolved.sniffUrl;
+      } else {
+        this.previewActive = false;
       }
     } catch (_error) {
-      this.previewActive = false;
+      if (seq === this.previewResolveSeq) {
+        this.previewActive = false;
+      }
     }
+  }
+
+  private async onPreviewSniffSuccess(result: SniffResult): Promise<void> {
+    const seq = this.previewResolveSeq;
+    this.previewSniffUrl = '';
+    if (result.url.length === 0) {
+      return;
+    }
+    try {
+      const processed = await playbackService.postProcessPlayback({
+        url: result.url,
+        headers: result.headers,
+        parseName: '预览嗅探',
+        status: ''
+      });
+      if (seq !== this.previewResolveSeq || processed.url.length === 0) {
+        return;
+      }
+      this.previewActive = true;
+      await this.previewSession.setSource(new MediaSourceRequest(processed.url, processed.headers || result.headers, 0));
+    } catch (_error) {
+    }
+  }
+
+  private buildMetaSummary(): string {
+    const parts: string[] = [];
+    if (this.sourceName.length > 0) {
+      parts.push(this.sourceName);
+    }
+    if (this.vod !== null && this.vod.year !== undefined && this.vod.year > 0) {
+      parts.push(`年份: ${this.vod.year}`);
+    }
+    if (this.vod !== null && this.vod.area !== undefined && this.vod.area.trim().length > 0) {
+      parts.push(`地区: ${this.vod.area.trim()}`);
+    }
+    if (this.vod !== null && this.vod.type !== undefined && this.vod.type.trim().length > 0) {
+      parts.push(`类型: ${this.vod.type.trim()}`);
+    }
+    return parts.join('  ');
+  }
+
+  private hasActorOrDirector(): boolean {
+    if (this.vod === null) {
+      return false;
+    }
+    const hasActor = this.vod.actor !== undefined && this.vod.actor.trim().length > 0;
+    const hasDirector = this.vod.director !== undefined && this.vod.director.trim().length > 0;
+    return hasActor || hasDirector;
   }
 
   theme(): ThemePalette {
@@ -359,6 +476,8 @@ struct Detail {
       idx = this.lastPlayedIndex;
     }
     const target = raw[idx];
+    this.previewResolveSeq++;
+    this.previewSniffUrl = '';
     this.previewSession.pause();
     const record: VodInfo = JSON.parse(JSON.stringify(this.vod)) as VodInfo;
     record.playFlag = this.selectedFlag;
@@ -461,16 +580,16 @@ struct Detail {
   @Builder
   actionPill(text: string, highlight: boolean, onTap: () => void) {
     Text(text)
-      .height(34)
-      .constraintSize({ minWidth: 68 })
-      .padding({ left: 16, right: 16 })
-      .fontSize(13)
+      .height(30)
+      .constraintSize({ minWidth: 52 })
+      .padding({ left: 12, right: 12 })
+      .fontSize(12.5)
       .fontWeight(FontWeight.Medium)
       .fontColor(highlight ? this.theme().primarySoft : '#F2FFFFFF')
       .textAlign(TextAlign.Center)
-      .backgroundColor('#99242426')
-      .borderRadius(17)
-      .border({ width: 0.5, color: '#1AFFFFFF' })
+      .backgroundColor('#B3242426')
+      .borderRadius(15)
+      .border({ width: 0.5, color: '#26FFFFFF' })
       .focusable(true)
       .onClick(() => onTap())
   }
@@ -481,7 +600,7 @@ struct Detail {
 
       Column() {
         // --- Top 2-pane (`topLayout` in `activity_detail.xml`) ---
-        Row({ space: 18 }) {
+        Row({ space: 16 }) {
           // Left: Wide 16:9 embedded preview player (when `showPreview`) or portrait poster
           Stack({ alignContent: Alignment.TopEnd }) {
             if (this.showPreview && this.previewActive) {
@@ -499,8 +618,8 @@ struct Detail {
             } else {
               Column() {
                 Image($r('app.media.icon_film'))
-                  .width(46)
-                  .height(46)
+                  .width(42)
+                  .height(42)
                   .fillColor('#66FFFFFF')
               }
               .width('100%')
@@ -510,7 +629,13 @@ struct Detail {
             }
 
             if (this.showPreview && this.previewActive) {
-              Row({ space: 6 }) {
+              Row({ space: 7 }) {
+                if (this.previewSpeedText.length > 0) {
+                  Text(this.previewSpeedText)
+                    .fontSize(11)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor('#FFFFFF')
+                }
                 Text(`${this.formatPreviewTime(this.previewPosMs)} | ${this.formatPreviewTime(this.previewDurMs)}`)
                   .fontSize(11)
                   .fontWeight(FontWeight.Medium)
@@ -520,74 +645,86 @@ struct Detail {
                   .fontWeight(FontWeight.Medium)
                   .fontColor('#FFFFFF')
               }
-              .padding({ left: 8, right: 8, top: 3, bottom: 3 })
-              .margin({ top: 6, right: 6 })
-              .backgroundColor('#99000000')
-              .borderRadius(10)
+              .padding({ left: 7, right: 7, top: 3, bottom: 3 })
+              .margin({ top: 4, right: 4 })
+              .backgroundColor('#66000000')
+              .borderRadius(4)
             }
           }
-          .width(this.showPreview ? '43%' : 136)
-          .height(190)
+          .width(this.showPreview ? '42%' : 132)
+          .height('100%')
           .backgroundColor('#000000')
-          .borderRadius(6)
+          .borderRadius(4)
           .clip(true)
           .focusable(true)
           .onClick(() => this.playEpisode())
 
-          // Right: Title, metadata, actors, synopsis, 5 action pills + link icon
+          // Right: Title, metadata (site/year/area/type), actor, director, 5 action pills + link icon
           Column() {
             Text(this.vod !== null ? this.vod.name : '加载中...')
-              .fontSize(22)
+              .fontSize(20)
               .fontWeight(FontWeight.Bold)
               .fontColor('#FFFFFF')
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .textShadow({ radius: 4, color: '#CC000000', offsetX: 0, offsetY: 1 })
               .width('100%')
 
-            // Metadata inline row (site / year / area)
-            Row({ space: 12 }) {
-              if (this.sourceName.length > 0) {
-                Text(this.sourceName).fontSize(12.5).fontColor('#E6FFFFFF')
-              }
-              if (this.vod !== null && this.vod.year !== undefined && this.vod.year > 0) {
-                Text(`年份: ${this.vod.year}`).fontSize(12.5).fontColor('#E6FFFFFF')
-              }
-              if (this.vod !== null && this.vod.area !== undefined && this.vod.area.length > 0) {
-                Text(`地区: ${this.vod.area}`).fontSize(12.5).fontColor('#E6FFFFFF')
-              }
-            }
-            .width('100%')
-            .margin({ top: 6 })
-
-            if (this.vod !== null && this.vod.actor !== undefined && this.vod.actor.length > 0) {
-              Text(`演员: ${this.vod.actor}`)
-                .fontSize(12.5)
-                .fontColor('#D9FFFFFF')
+            if (this.buildMetaSummary().length > 0) {
+              Text(this.buildMetaSummary())
+                .fontSize(12)
+                .fontColor('#F0FFFFFF')
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .textShadow({ radius: 3, color: '#CC000000', offsetX: 0, offsetY: 1 })
+                .width('100%')
+                .margin({ top: 5 })
+            }
+
+            if (this.vod !== null && this.vod.actor !== undefined && this.vod.actor.trim().length > 0) {
+              Text(`演员: ${this.vod.actor.trim()}`)
+                .fontSize(12)
+                .fontColor('#E6FFFFFF')
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .textShadow({ radius: 3, color: '#CC000000', offsetX: 0, offsetY: 1 })
                 .width('100%')
                 .margin({ top: 4 })
             }
 
-            Text(this.cleanDesc().length > 0 ? this.cleanDesc() : (this.statusText || '暂无简介'))
-              .fontSize(12.5)
-              .fontColor('#D9FFFFFF')
-              .maxLines(4)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .lineHeight(18)
-              .width('100%')
-              .margin({ top: 4 })
-              .onClick(() => {
-                if (this.cleanDesc().length > 0) {
-                  this.descDialogVisible = true;
-                }
-              })
+            if (this.vod !== null && this.vod.director !== undefined && this.vod.director.trim().length > 0) {
+              Text(`导演: ${this.vod.director.trim()}`)
+                .fontSize(12)
+                .fontColor('#E6FFFFFF')
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .textShadow({ radius: 3, color: '#CC000000', offsetX: 0, offsetY: 1 })
+                .width('100%')
+                .margin({ top: 4 })
+            }
+
+            if (!this.hasActorOrDirector() && (this.cleanDesc().length > 0 || this.statusText.length > 0)) {
+              Text(this.cleanDesc().length > 0 ? this.cleanDesc() : this.statusText)
+                .fontSize(12)
+                .fontColor('#E6FFFFFF')
+                .maxLines(2)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .lineHeight(17)
+                .textShadow({ radius: 3, color: '#CC000000', offsetX: 0, offsetY: 1 })
+                .width('100%')
+                .margin({ top: 4 })
+                .onClick(() => {
+                  if (this.cleanDesc().length > 0) {
+                    this.descDialogVisible = true;
+                  }
+                })
+            }
 
             Blank()
 
-            // 5 Android `button_detail_all` pills + Link Copy icon (matches screenshot 1:1)
+            // 5 Android `button_detail_all` pills + Link Copy icon (all 6 fit in one row without clipping)
             Scroll() {
-              Row({ space: 10 }) {
+              Row({ space: 7 }) {
                 this.actionPill('快搜', false, () => this.openQuickSearch())
                 this.actionPill(this.reverseSort ? '正序' : '倒序', false, () => this.toggleReverseSort())
                 this.actionPill('推送', false, () => this.pushDialogVisible = true)
@@ -596,29 +733,32 @@ struct Detail {
 
                 Row() {
                   Image($r('app.media.button_detail_link'))
-                    .width(20)
-                    .height(20)
+                    .width(18)
+                    .height(18)
                     .fillColor('#FFFFFF')
                 }
-                .width(34)
-                .height(34)
+                .width(30)
+                .height(30)
                 .justifyContent(FlexAlign.Center)
                 .backgroundColor(Color.Transparent)
-                .borderRadius(17)
+                .borderRadius(15)
                 .focusable(true)
                 .onClick(() => this.copyCurrentPlayUrl())
               }
             }
             .scrollable(ScrollDirection.Horizontal)
             .scrollBar(BarState.Off)
+            .align(Alignment.Start)
             .width('100%')
           }
-          .height(190)
+          .height('100%')
           .layoutWeight(1)
           .alignItems(HorizontalAlign.Start)
         }
         .width('100%')
-        .padding({ left: 28, right: 28, top: 16, bottom: 10 })
+        .height('48%')
+        .constraintSize({ minHeight: 168, maxHeight: 224 })
+        .padding({ left: 28, right: 28, top: 14, bottom: 10 })
 
         // --- Bottom Playlist Section (`mGridViewFlag`, `mSeriesGroupView`, `mGridView`) ---
         if (this.vod === null || this.vod.seriesFlags.length === 0) {
@@ -635,33 +775,39 @@ struct Detail {
           .layoutWeight(1)
           .justifyContent(FlexAlign.Center)
         } else {
-          // 1. Play flags (`mGridViewFlag`): dark pills with red bottom underline on selected
+          // 1. Play flags (`mGridViewFlag`): left-aligned compact dark pills with red bottom underline
           Scroll() {
             Row({ space: 8 }) {
               ForEach(this.vod.seriesFlags, (flag: VodSeriesFlag) => {
                 Column() {
                   Text(flag.name)
-                    .fontSize(13.5)
+                    .fontSize(12.5)
                     .fontWeight(this.selectedFlag === flag.name ? FontWeight.Medium : FontWeight.Normal)
                     .fontColor(this.selectedFlag === flag.name ? '#FFFFFF' : '#CCFFFFFF')
                     .maxLines(1)
                   Row()
-                    .width(this.selectedFlag === flag.name ? 36 : 0)
+                    .width(this.selectedFlag === flag.name ? 28 : 0)
                     .height(2.5)
-                    .margin({ top: 3 })
+                    .margin({ top: 2 })
                     .backgroundColor(this.theme().primary)
                     .borderRadius(1.5)
                 }
-                .height(38)
-                .padding({ left: 14, right: 14 })
+                .height(32)
+                .padding({ left: 12, right: 12 })
                 .justifyContent(FlexAlign.Center)
                 .alignItems(HorizontalAlign.Center)
-                .backgroundColor('#99242426')
-                .borderRadius(8)
+                .backgroundColor('#B3242426')
+                .borderRadius(6)
+                .border({ width: 0.5, color: '#1AFFFFFF' })
                 .focusable(true)
                 .onClick(() => {
-                  this.selectedFlag = flag.name;
-                  this.selectedGroupIndex = 0;
+                  if (this.selectedFlag !== flag.name) {
+                    this.selectedFlag = flag.name;
+                    this.selectedGroupIndex = 0;
+                    if (this.showPreview) {
+                      this.startPreviewPlayback();
+                    }
+                  }
                 })
               }, (flag: VodSeriesFlag) => flag.name)
             }
@@ -669,31 +815,33 @@ struct Detail {
           }
           .scrollable(ScrollDirection.Horizontal)
           .scrollBar(BarState.Off)
+          .align(Alignment.Start)
           .width('100%')
-          .height(42)
+          .height(34)
 
-          // 2. Series range groups (`mSeriesGroupView`): compact dark pills with red underline
+          // 2. Series range groups (`mSeriesGroupView`): left-aligned compact dark pills with red underline
           if (this.rangeGroups().length > 0) {
             Scroll() {
               Row({ space: 8 }) {
                 ForEach(this.rangeGroups(), (grp: SeriesRangeGroup, gIdx: number) => {
                   Column() {
                     Text(grp.label)
-                      .fontSize(12.5)
+                      .fontSize(12)
                       .fontColor(this.selectedGroupIndex === gIdx ? '#FFFFFF' : '#CCFFFFFF')
                     Row()
-                      .width(this.selectedGroupIndex === gIdx ? 18 : 0)
+                      .width(this.selectedGroupIndex === gIdx ? 16 : 0)
                       .height(2.5)
                       .margin({ top: 2 })
                       .backgroundColor(this.theme().primary)
                       .borderRadius(1.5)
                   }
-                  .height(32)
-                  .padding({ left: 12, right: 12 })
+                  .height(28)
+                  .padding({ left: 10, right: 10 })
                   .justifyContent(FlexAlign.Center)
                   .alignItems(HorizontalAlign.Center)
-                  .backgroundColor('#99242426')
+                  .backgroundColor('#B3242426')
                   .borderRadius(6)
+                  .border({ width: 0.5, color: '#1AFFFFFF' })
                   .focusable(true)
                   .onClick(() => this.selectedGroupIndex = gIdx)
                 }, (grp: SeriesRangeGroup) => grp.label)
@@ -702,27 +850,28 @@ struct Detail {
             }
             .scrollable(ScrollDirection.Horizontal)
             .scrollBar(BarState.Off)
+            .align(Alignment.Start)
             .width('100%')
-            .height(36)
+            .height(30)
             .margin({ top: 6 })
           }
 
-          // 3. 6-column Episode Grid (`mGridView`): dark cards, theme-red text for active episode
+          // 3. 6-column Episode Grid (`mGridView`): compact dark cards so 2 full rows show on screen
           Grid() {
             ForEach(this.visibleEpisodes(), (ep: VodSeries, idx: number) => {
               GridItem() {
                 Text(ep.name)
                   .width('100%')
                   .height(38)
-                  .fontSize(13.5)
+                  .fontSize(13)
                   .fontWeight(this.isEpisodeActive(ep) ? FontWeight.Medium : FontWeight.Normal)
                   .fontColor(this.isEpisodeActive(ep) ? this.theme().primary : '#E6FFFFFF')
                   .textAlign(TextAlign.Center)
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
                   .padding({ left: 8, right: 8 })
-                  .backgroundColor('#99242426')
-                  .borderRadius(8)
+                  .backgroundColor('#B3242426')
+                  .borderRadius(6)
                   .border({ width: 0.5, color: '#1AFFFFFF' })
                   .focusable(true)
                   .onClick(() => this.playEpisode(ep))
@@ -730,15 +879,30 @@ struct Detail {
             }, (ep: VodSeries, idx: number) => `${this.selectedFlag}_${ep.name}_${idx}`)
           }
           .columnsTemplate('1fr 1fr 1fr 1fr 1fr 1fr')
-          .columnsGap(10)
-          .rowsGap(10)
+          .columnsGap(8)
+          .rowsGap(8)
           .width('100%')
           .layoutWeight(1)
-          .padding({ left: 28, right: 28, top: 8, bottom: 14 })
+          .padding({ left: 28, right: 28, top: 8, bottom: 12 })
         }
       }
       .width('100%')
       .height('100%')
+
+      if (this.showPreview && this.previewSniffUrl.length > 0) {
+        WebSniffer({
+          targetUrl: this.previewSniffUrl,
+          clickSelector: this.previewClickSelector,
+          customHeadersJson: this.previewSniffHeadersJson,
+          debugVisible: false,
+          onSniffSuccess: (res: SniffResult) => {
+            this.onPreviewSniffSuccess(res);
+          },
+          onSniffTimeout: () => {
+            this.previewSniffUrl = '';
+          }
+        })
+      }
 
       // --- Modal 1: Android `DescDialog` ---
       if (this.descDialogVisible) {

@@ -1150,6 +1150,28 @@ struct Play {
     .padding({ top: 8, bottom: 4 })
   }
 
+  @Builder
+  controlChip(label: string, active: boolean, enabled: boolean, onTap: () => void) {
+    Text(label)
+      .height(26)
+      .padding({ left: 8, right: 8 })
+      .fontSize(11)
+      .fontWeight(active ? FontWeight.Medium : FontWeight.Normal)
+      .fontColor('#FFFFFF')
+      .textAlign(TextAlign.Center)
+      .maxLines(1)
+      .backgroundColor(active ? this.theme().primary : '#99242426')
+      .borderRadius(5)
+      .border({ width: 0.5, color: active ? '#40FFFFFF' : '#22FFFFFF' })
+      .opacity(enabled ? 1.0 : 0.4)
+      .focusable(enabled)
+      .onClick(() => {
+        if (enabled) {
+          onTap();
+        }
+      })
+  }
+
   build() {
     Stack({ alignContent: Alignment.Bottom }) {
       // Video surface
@@ -1398,7 +1420,7 @@ struct Play {
 
           Row() {
             Text(this.formatTime(this.currentTimeMs))
-              .fontSize(13)
+              .fontSize(12)
               .fontColor('#FFFFFF')
             Slider({
               value: this.currentTimeMs,
@@ -1407,7 +1429,10 @@ struct Play {
               step: 1000
             })
               .layoutWeight(1)
-              .margin({ left: 10, right: 10 })
+              .height(22)
+              .trackThickness(3)
+              .blockSize({ width: 12, height: 12 })
+              .margin({ left: 8, right: 8 })
               .selectedColor(this.theme().primary)
               .trackColor('#55FFFFFF')
               .blockColor(Color.White)
@@ -1418,94 +1443,92 @@ struct Play {
                 }
               })
             Text(this.formatTime(this.durationMs))
-              .fontSize(13)
+              .fontSize(12)
               .fontColor('#FFFFFF')
           }
           .width('100%')
           .alignItems(VerticalAlign.Center)
-          .margin({ top: 4 })
+          .margin({ top: 2 })
 
+          // Compact Android-style rounded-rect control bar so all controls fit cleanly on one row
           Scroll() {
-            Row({ space: 8 }) {
-              Button(this.isPlaying ? this.labels().pause : this.labels().play)
-                .height(32).fontSize(12)
-                .backgroundColor(this.theme().primary).fontColor('#ffffff')
-                .enabled(this.playUrl.length > 0 && !this.resolving)
-                .onClick(() => this.togglePlay())
-              Button(this.localeSelect === 1 ? 'Replay' : '重播')
-                .height(32).fontSize(12)
-                .backgroundColor('#803D3D3D').fontColor('#ffffff')
-                .onClick(() => this.replayFromStart())
-              Button(this.labels().prevEpisode)
-                .height(32).fontSize(12)
-                .backgroundColor('#803D3D3D').fontColor('#ffffff')
-                .enabled(this.playIndex > 0 && this.episodes.length > 0 && !this.resolving)
-                .onClick(() => this.playPreviousEpisode())
-              Button(this.labels().nextEpisode)
-                .height(32).fontSize(12)
-                .backgroundColor('#803D3D3D').fontColor('#ffffff')
-                .enabled(this.playIndex + 1 < this.episodes.length && !this.resolving)
-                .onClick(() => this.playNextEpisode())
-              Button(`${this.labels().selectEpisodePrefix}${this.episodes.length}`)
-                .height(32).fontSize(12)
-                .backgroundColor(this.panel === 'episode' ? this.theme().primary70 : '#803D3D3D')
-                .fontColor('#ffffff')
-                .enabled(this.episodes.length > 0)
-                .onClick(() => this.togglePanel('episode'))
-              Button(`${this.speed}X`)
-                .height(32).fontSize(12)
-                .backgroundColor(this.panel === 'speed' ? this.theme().primary70 : '#803D3D3D')
-                .fontColor('#ffffff')
-                .onClick(() => this.togglePanel('speed'))
-              Button(ScaleNames[this.scaleMode])
-                .height(32).fontSize(12)
-                .backgroundColor(this.panel === 'scale' ? this.theme().primary70 : '#803D3D3D')
-                .fontColor('#ffffff')
-                .onClick(() => this.togglePanel('scale'))
-              Button(this.labels().trackSubtitle)
-                .height(32).fontSize(12)
-                .backgroundColor(this.panel === 'track' ? this.theme().primary70 : '#803D3D3D')
-                .fontColor('#ffffff')
-                .onClick(() => this.togglePanel('track'))
-              Button(this.localeSelect === 1 ? 'Subtitles' : '字幕')
-                .height(32).fontSize(12)
-                .backgroundColor(this.panel === 'subtitleSetting' ? this.theme().primary70 : '#803D3D3D')
-                .fontColor('#ffffff')
-                .onClick(() => this.togglePanel('subtitleSetting'))
-              Button(this.localeSelect === 1 ? 'Danmu' : '弹幕')
-                .height(32).fontSize(12)
-                .backgroundColor(this.panel === 'danmuSetting' ? this.theme().primary70 : '#803D3D3D')
-                .fontColor('#ffffff')
-                .onClick(() => this.togglePanel('danmuSetting'))
-              Button(this.labels().skipIntroOutro)
-                .height(32).fontSize(12)
-                .backgroundColor(this.panel === 'skip' ? this.theme().primary70 : '#803D3D3D')
-                .fontColor('#ffffff')
-                .onClick(() => this.togglePanel('skip'))
-              Button(this.labels().parse)
-                .height(32).fontSize(12)
-                .backgroundColor(this.panel === 'parse' ? this.theme().primary70 : '#803D3D3D')
-                .fontColor('#ffffff')
-                .enabled(this.parses.length > 0)
-                .onClick(() => this.togglePanel('parse'))
-              Button(this.localeSelect === 1 ? 'PiP' : '画中画')
-                .height(32).fontSize(12)
-                .backgroundColor('#803D3D3D').fontColor('#ffffff')
-                .onClick(() => this.enterPiP())
-              Button(this.labels().screenDisplay)
-                .height(32).fontSize(12)
-                .backgroundColor(this.screenDisplay ? this.theme().primary70 : '#803D3D3D')
-                .fontColor('#ffffff')
-                .onClick(() => this.toggleScreenDisplay())
+            Row({ space: 5 }) {
+              this.controlChip(
+                this.isPlaying ? this.labels().pause : this.labels().play,
+                true,
+                this.playUrl.length > 0 && !this.resolving,
+                () => this.togglePlay()
+              )
+              this.controlChip(this.localeSelect === 1 ? 'Replay' : '重播', false, true, () => this.replayFromStart())
+              this.controlChip(
+                this.localeSelect === 1 ? 'Prev' : '上一集',
+                false,
+                this.playIndex > 0 && this.episodes.length > 0 && !this.resolving,
+                () => this.playPreviousEpisode()
+              )
+              this.controlChip(
+                this.localeSelect === 1 ? 'Next' : '下一集',
+                false,
+                this.playIndex + 1 < this.episodes.length && !this.resolving,
+                () => this.playNextEpisode()
+              )
+              this.controlChip(
+                this.episodes.length > 1
+                  ? (this.localeSelect === 1 ? `Ep(${this.episodes.length})` : `选集(${this.episodes.length})`)
+                  : (this.localeSelect === 1 ? 'Ep' : '选集'),
+                this.panel === 'episode',
+                this.episodes.length > 0,
+                () => this.togglePanel('episode')
+              )
+              this.controlChip(`${this.speed}X`, this.panel === 'speed', true, () => this.togglePanel('speed'))
+              this.controlChip(ScaleNames[this.scaleMode], this.panel === 'scale', true, () => this.togglePanel('scale'))
+              this.controlChip(
+                this.localeSelect === 1 ? 'Track' : '音轨',
+                this.panel === 'track',
+                true,
+                () => this.togglePanel('track')
+              )
+              this.controlChip(
+                this.localeSelect === 1 ? 'Sub' : '字幕',
+                this.panel === 'subtitleSetting',
+                true,
+                () => this.togglePanel('subtitleSetting')
+              )
+              this.controlChip(
+                this.localeSelect === 1 ? 'Danmu' : '弹幕',
+                this.panel === 'danmuSetting',
+                true,
+                () => this.togglePanel('danmuSetting')
+              )
+              this.controlChip(
+                this.localeSelect === 1 ? 'Skip' : '片头尾',
+                this.panel === 'skip',
+                true,
+                () => this.togglePanel('skip')
+              )
+              this.controlChip(
+                this.labels().parse,
+                this.panel === 'parse',
+                this.parses.length > 0,
+                () => this.togglePanel('parse')
+              )
+              this.controlChip(this.localeSelect === 1 ? 'PiP' : '小窗', false, true, () => this.enterPiP())
+              this.controlChip(
+                this.localeSelect === 1 ? 'StayOn' : '常亮',
+                this.screenDisplay,
+                true,
+                () => this.toggleScreenDisplay()
+              )
             }
           }
           .scrollable(ScrollDirection.Horizontal)
           .scrollBar(BarState.Off)
+          .align(Alignment.Start)
           .width('100%')
-          .margin({ top: 8 })
+          .margin({ top: 6 })
         }
         .width('100%')
-        .padding({ left: 26, right: 26, top: 22, bottom: 14 })
+        .padding({ left: 20, right: 20, top: 14, bottom: 10 })
         .linearGradient({
           direction: GradientDirection.Bottom,
           colors: [['#00000000', 0.0], ['#DD000000', 1.0]]

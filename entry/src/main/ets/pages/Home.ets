@@ -575,6 +575,17 @@ struct Home {
     this.gridFilters = next;
   }
 
+  private openKeywordSearch(keyword: string): void {
+    const trimmed = keyword.trim();
+    if (trimmed.length === 0) {
+      return;
+    }
+    router.pushUrl({
+      url: this.fastSearchMode ? 'pages/FastSearch' : 'pages/Search',
+      params: { keyword: trimmed }
+    });
+  }
+
   openVodItem(vod: VodInfo, fromHistory: boolean): void {
     if (fromHistory && this.hotVodDelete) {
       if (vod.sourceKey !== undefined) {
@@ -585,7 +596,7 @@ struct Home {
     }
     if (vod.id.startsWith('msearch:') || vod.id.length === 0) {
       const keyword = vod.id.startsWith('msearch:') ? vod.id.substring(8) : vod.name;
-      router.pushUrl({ url: 'pages/FastSearch', params: { keyword } });
+      this.openKeywordSearch(keyword);
       return;
     }
     if (vod.sourceKey === '_drive' && vod.rawUrl !== undefined && vod.rawUrl.length > 0) {
@@ -607,7 +618,7 @@ struct Home {
       ? vod.sourceKey
       : (apiConfigService.state.homeSource?.key || '');
     if (targetSourceKey.length === 0 || apiConfigService.state.sourceBeanList[targetSourceKey] === undefined) {
-      router.pushUrl({ url: 'pages/FastSearch', params: { keyword: vod.name } });
+      this.openKeywordSearch(vod.name);
       return;
     }
     router.pushUrl({
@@ -874,7 +885,7 @@ struct Home {
                         if (this.homeRec === 2) {
                           this.hotVodDelete = !this.hotVodDelete;
                         } else {
-                          router.pushUrl({ url: 'pages/FastSearch', params: { keyword: vod.name } });
+                          this.openKeywordSearch(vod.name);
                         }
                       }
                     })
@@ -906,7 +917,7 @@ struct Home {
                         if (this.homeRec === 2) {
                           this.hotVodDelete = !this.hotVodDelete;
                         } else {
-                          router.pushUrl({ url: 'pages/FastSearch', params: { keyword: vod.name } });
+                          this.openKeywordSearch(vod.name);
                         }
                       }
                     })
@@ -956,7 +967,7 @@ struct Home {
                       accentColor: this.theme().primary,
                       onCardClick: () => this.openVodItem(vod, false),
                       onCardLongPress: () => {
-                        router.pushUrl({ url: 'pages/FastSearch', params: { keyword: vod.name } });
+                        this.openKeywordSearch(vod.name);
                       }
                     })
                   }
