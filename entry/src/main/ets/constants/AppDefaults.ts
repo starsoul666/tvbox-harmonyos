@@ -13,7 +13,7 @@ export const AndroidCompatibleDefaults: SettingDefault[] = [
 
   { key: HawkConfig.HOME_SHOW_SOURCE, value: true, label: '数据源显示', group: '首页' },
   { key: HawkConfig.HOME_API, value: '', label: '首页默认源', group: '首页' },
-  { key: HawkConfig.HOME_SEARCH_POSITION, value: false, label: '搜索按钮位置', group: '首页' },
+  { key: HawkConfig.HOME_SEARCH_POSITION, value: true, label: '搜索按钮位置', group: '首页' },
   { key: HawkConfig.HOME_MENU_POSITION, value: true, label: '设置按钮位置', group: '首页' },
   { key: HawkConfig.HOME_REC, value: 1, label: '推荐来源', group: '首页' },
   { key: HawkConfig.HOME_NUM, value: 4, label: '历史条数', group: '首页' },

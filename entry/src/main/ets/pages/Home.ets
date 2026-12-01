@@ -48,7 +48,7 @@ struct Home {
   @State showSource: boolean = true;
   @State themeSelect: number = 0;
   @State homeLocale: number = 0;
-  @State homeSearchPosition: boolean = false;
+  @State homeSearchPosition: boolean = true;
   @State homeMenuPosition: boolean = true;
   @State homeRecStyle: boolean = false;
   @State fastSearchMode: boolean = false;
@@ -226,7 +226,7 @@ struct Home {
     this.showSource = await settingsStore.get<boolean>(HawkConfig.HOME_SHOW_SOURCE, true);
     this.themeSelect = await settingsStore.get<number>(HawkConfig.THEME_SELECT, 0);
     this.homeLocale = await settingsStore.get<number>(HawkConfig.HOME_LOCALE, 0);
-    this.homeSearchPosition = await settingsStore.get<boolean>(HawkConfig.HOME_SEARCH_POSITION, false);
+    this.homeSearchPosition = await settingsStore.get<boolean>(HawkConfig.HOME_SEARCH_POSITION, true);
     this.homeMenuPosition = await settingsStore.get<boolean>(HawkConfig.HOME_MENU_POSITION, true);
     this.homeRecStyle = await settingsStore.get<boolean>(HawkConfig.HOME_REC_STYLE, false);
     this.fastSearchMode = await settingsStore.get<boolean>(HawkConfig.FAST_SEARCH_MODE, false);
@@ -266,10 +266,17 @@ struct Home {
 
   updateClock(): void {
     const now = new Date();
+    const month = now.getMonth() + 1;
+    const day = now.getDate();
     const hh = now.getHours() < 10 ? `0${now.getHours()}` : `${now.getHours()}`;
     const mm = now.getMinutes() < 10 ? `0${now.getMinutes()}` : `${now.getMinutes()}`;
-    const ss = now.getSeconds() < 10 ? `0${now.getSeconds()}` : `${now.getSeconds()}`;
-    this.currentClock = `${hh}:${mm}:${ss}`;
+    if (this.homeLocale === 1) {
+      const daysEn = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+      this.currentClock = `${month}/${day}, ${daysEn[now.getDay()]} ${hh}:${mm}`;
+    } else {
+      const daysZh = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+      this.currentClock = `${month}月${day}日, ${daysZh[now.getDay()]} ${hh}:${mm}`;
+    }
   }
 
   updateNetworkStatus(): void {
@@ -628,16 +635,16 @@ struct Home {
   topIconButton(icon: Resource, onTap: () => void) {
     Row() {
       Image(icon)
-        .width(20)
-        .height(20)
+        .width(22)
+        .height(22)
         .fillColor('#FFFFFF')
     }
-    .width(34)
-    .height(34)
+    .width(36)
+    .height(36)
     .justifyContent(FlexAlign.Center)
     .alignItems(VerticalAlign.Center)
-    .backgroundColor('#55000000')
-    .borderRadius(17)
+    .backgroundColor(Color.Transparent)
+    .borderRadius(18)
     .focusable(true)
     .onClick(() => onTap())
   }
@@ -649,21 +656,25 @@ struct Home {
 
       // 2. Main vertical container (`activity_home.xml`)
       Column() {
-        // --- Top Bar (`topLayout`) ---
-        Row({ space: 10 }) {
-          Row()
-            .width(4)
-            .height(22)
-            .backgroundColor(this.theme().primary)
-            .borderRadius(2)
+        // --- Top Bar (`topLayout`): shown on Home tab, collapsed on Category tabs (1:1 Android) ---
+        if (this.activeTabIndex === 0) {
+          Row({ space: 14 }) {
+            Row({ space: 8 }) {
+              Row()
+                .width(3.5)
+                .height(20)
+                .backgroundColor(this.theme().primary)
+                .borderRadius(2)
 
-          Text(this.showSource ? this.sourceName : 'TVBox')
-            .fontSize(20)
-            .fontWeight(FontWeight.Bold)
-            .fontColor('#FFFFFF')
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
+              Text(this.showSource ? this.sourceName : 'TVBox')
+                .fontSize(20)
+                .fontWeight(FontWeight.Bold)
+                .fontColor('#FFFFFF')
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
             .layoutWeight(1)
+            .alignItems(VerticalAlign.Center)
             .focusable(true)
             .onClick(() => {
               if (this.sources.length > 0) {
@@ -680,126 +691,127 @@ struct Home {
                 })
             )
 
-          this.topIconButton(
-            this.networkOnline ? $r('app.media.hm_wifi') : $r('app.media.hm_wifi_no'),
-            () => {
-              this.updateNetworkStatus();
-              promptAction.showToast({
-                message: this.networkOnline
-                  ? `网络正常 · 远程控制 ${localServerService.getLanUrl()}`
-                  : '当前网络不可用'
-              });
+            this.topIconButton(
+              this.networkOnline ? $r('app.media.hm_wifi') : $r('app.media.hm_wifi_no'),
+              () => {
+                this.updateNetworkStatus();
+                promptAction.showToast({
+                  message: this.networkOnline
+                    ? `网络正常 · 远程控制 ${localServerService.getLanUrl()}`
+                    : '当前网络不可用'
+                });
+              }
+            )
+
+            if (this.homeSearchPosition) {
+              this.topIconButton($r('app.media.hm_search'), () => {
+                router.pushUrl({ url: this.fastSearchMode ? 'pages/FastSearch' : 'pages/Search' });
+              })
             }
-          )
 
-          if (this.homeSearchPosition) {
-            this.topIconButton($r('app.media.hm_search'), () => {
-              router.pushUrl({ url: this.fastSearchMode ? 'pages/FastSearch' : 'pages/Search' });
-            })
-          }
-
-          if (this.activeTabIndex === 0) {
             this.topIconButton(
               this.homeRecStyle ? $r('app.media.hm_up_down') : $r('app.media.hm_left_right'),
               () => this.toggleRecStyle()
             )
-          }
 
-          this.topIconButton($r('app.media.hm_drawer'), () => {
-            router.pushUrl({ url: 'pages/Apps' });
-          })
-
-          if (this.homeMenuPosition) {
-            this.topIconButton($r('app.media.hm_settings'), () => {
-              router.pushUrl({ url: 'pages/Settings' });
+            this.topIconButton($r('app.media.hm_drawer'), () => {
+              router.pushUrl({ url: 'pages/Apps' });
             })
-          }
 
-          Text(this.currentClock)
-            .fontSize(15)
-            .fontWeight(FontWeight.Bold)
-            .fontColor('#FFFFFF')
-            .margin({ left: 4 })
+            if (this.homeMenuPosition) {
+              this.topIconButton($r('app.media.hm_settings'), () => {
+                router.pushUrl({ url: 'pages/Settings' });
+              })
+            }
+
+            Text(this.currentClock)
+              .fontSize(15)
+              .fontWeight(FontWeight.Medium)
+              .fontColor('#FFFFFF')
+              .margin({ left: 2 })
+          }
+          .width('100%')
+          .height(42)
+          .padding({ left: 28, right: 28 })
+          .margin({ top: 10 })
+          .alignItems(VerticalAlign.Center)
         }
-        .width('100%')
-        .height(44)
-        .padding({ left: 24, right: 24 })
-        .margin({ top: 10 })
-        .alignItems(VerticalAlign.Center)
 
         // --- Category Tab Strip (`mGridViewCategory`: 首页 + Categories) ---
         Scroll() {
-          Row({ space: 6 }) {
+          Row({ space: 18 }) {
             // Tab 0: 首页
             Row() {
               Text(this.homeLocale === 1 ? 'Home' : '首页')
-                .fontSize(16)
-                .fontWeight(this.activeTabIndex === 0 ? FontWeight.Bold : FontWeight.Normal)
-                .fontColor(this.activeTabIndex === 0 ? '#FFFFFF' : '#B3FFFFFF')
+                .fontSize(18)
+                .fontWeight(this.activeTabIndex === 0 ? FontWeight.Medium : FontWeight.Normal)
+                .fontColor(this.activeTabIndex === 0 ? '#FFFFFF' : '#B8FFFFFF')
             }
-            .height(34)
-            .padding({ left: 14, right: 14 })
-            .backgroundColor(this.activeTabIndex === 0 ? this.theme().primary40 : Color.Transparent)
-            .borderRadius(17)
-            .border(this.activeTabIndex === 0 ? { width: 1.5, color: '#FFFFFF' } : { width: 0 })
+            .height(36)
+            .padding({ left: 6, right: 6 })
+            .backgroundColor(Color.Transparent)
+            .borderRadius(18)
             .focusable(true)
             .onClick(() => this.onCategoryTabClick(0))
 
             // Tabs 1..N: Site categories
             ForEach(this.categories, (cat: MovieSort, idx: number) => {
-              Row({ space: 4 }) {
+              Row({ space: 6 }) {
                 Text(cat.sortName)
-                  .fontSize(16)
+                  .fontSize(18)
                   .fontWeight(this.activeTabIndex === idx + 1 ? FontWeight.Bold : FontWeight.Normal)
-                  .fontColor(this.activeTabIndex === idx + 1 ? '#FFFFFF' : '#B3FFFFFF')
+                  .fontColor(this.activeTabIndex === idx + 1 ? '#FFFFFF' : '#B8FFFFFF')
                 if (cat.filters.length > 0 && this.activeTabIndex === idx + 1) {
                   Image($r('app.media.icon_filter'))
-                    .width(15)
-                    .height(15)
-                    .fillColor(this.activeFilterCount() > 0 ? this.theme().primary : '#FFFFFF')
+                    .width(16)
+                    .height(16)
+                    .fillColor(this.activeFilterCount() > 0 ? this.theme().warningText : '#FFFFFF')
                 }
               }
-              .height(34)
-              .padding({ left: 14, right: 14 })
-              .backgroundColor(this.activeTabIndex === idx + 1 ? this.theme().primary40 : Color.Transparent)
-              .borderRadius(17)
-              .border(this.activeTabIndex === idx + 1 ? { width: 1.5, color: '#FFFFFF' } : { width: 0 })
+              .height(36)
+              .padding({
+                left: this.activeTabIndex === idx + 1 ? 16 : 6,
+                right: this.activeTabIndex === idx + 1 ? 16 : 6
+              })
+              .backgroundColor(this.activeTabIndex === idx + 1 ? this.theme().primaryDark70 : Color.Transparent)
+              .borderRadius(18)
               .focusable(true)
               .onClick(() => this.onCategoryTabClick(idx + 1))
             }, (cat: MovieSort) => `${cat.sortId}_${cat.sortName}`)
           }
-          .padding({ left: 24, right: 24 })
+          .padding({ left: 28, right: 28 })
         }
         .scrollable(ScrollDirection.Horizontal)
         .scrollBar(BarState.Off)
         .width('100%')
-        .height(40)
-        .margin({ top: 4 })
+        .height(42)
+        .margin({ top: this.activeTabIndex === 0 ? 4 : 10 })
 
         // --- ViewPager Body: Tab 0 (`UserFragment`) vs Tabs 1..N (`GridFragment`) ---
         if (this.activeTabIndex === 0) {
           Column() {
-            // Android `tvUserHome` horizontal translucent action pills
+            // Android `tvUserHome` horizontal translucent action cards (历史 / 直播 / 收藏 / 推送 / 文件)
             Scroll() {
-              Row({ space: 10 }) {
+              Row({ space: 12 }) {
                 ForEach(this.userActionButtons(), (btn: HomeActionBtn) => {
-                  Row({ space: 8 }) {
+                  Row({ space: 10 }) {
                     Image(btn.icon)
                       .width(24)
                       .height(24)
                       .fillColor('#FFFFFF')
                     Text(btn.label)
-                      .fontSize(15)
-                      .fontWeight(FontWeight.Bold)
-                      .fontColor('#E6FFFFFF')
+                      .fontSize(16)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor('#F2FFFFFF')
                   }
-                  .height(54)
-                  .constraintSize({ minWidth: 96 })
-                  .padding({ left: 14, right: 16 })
+                  .height(58)
+                  .constraintSize({ minWidth: 112 })
+                  .padding({ left: 18, right: 22 })
                   .justifyContent(FlexAlign.Center)
                   .alignItems(VerticalAlign.Center)
-                  .backgroundColor('#803D3D3D')
+                  .backgroundColor('#99242426')
                   .borderRadius(10)
+                  .border({ width: 0.5, color: '#1AFFFFFF' })
                   .focusable(true)
                   .onClick(() => router.pushUrl({ url: btn.page }))
                   .gesture(
@@ -812,40 +824,23 @@ struct Home {
                   )
                 }, (btn: HomeActionBtn) => btn.key)
               }
-              .padding({ left: 24, right: 24 })
+              .padding({ left: 28, right: 28 })
             }
             .scrollable(ScrollDirection.Horizontal)
             .scrollBar(BarState.Off)
             .width('100%')
-            .height(62)
-            .margin({ top: 4 })
+            .height(64)
+            .margin({ top: 10 })
 
-            // Recommendation mode & status strip
-            Row() {
-              Text(this.recModeLabel())
-                .fontSize(13)
-                .fontWeight(FontWeight.Medium)
-                .fontColor('#E6FFFFFF')
-                .padding({ left: 10, right: 10, top: 3, bottom: 3 })
-                .backgroundColor('#66000000')
-                .borderRadius(6)
-                .onClick(() => this.cycleHomeRecMode())
-              if (this.hotVodDelete) {
+            if (this.hotVodDelete) {
+              Row() {
                 Text(this.homeLocale === 1 ? 'Tap card to delete · Back to exit' : '删除模式：点击卡片删除，返回键退出')
                   .fontSize(12)
                   .fontColor('#FCA5A5')
-                  .margin({ left: 10 })
               }
-              Blank()
-              Text(this.contentLoading ? '加载中...' : (this.contentStatus.length > 0 ? this.contentStatus : this.statusText))
-                .fontSize(12)
-                .fontColor('#B3FFFFFF')
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .width('100%')
+              .padding({ left: 28, right: 28, top: 4 })
             }
-            .width('100%')
-            .padding({ left: 24, right: 24, top: 4, bottom: 4 })
-            .alignItems(VerticalAlign.Center)
 
             // Poster strip (`tvHotListForLine`) OR 5-column Grid (`tvHotListForGrid`)
             if (this.recommendations.length === 0) {
@@ -864,13 +859,14 @@ struct Home {
             } else if (!this.homeRecStyle) {
               // Single-row large horizontal poster strip (Android default `tvHotListForLine`)
               Scroll() {
-                Row({ space: 14 }) {
+                Row({ space: 12 }) {
                   ForEach(this.recommendations, (vod: VodInfo, idx: number) => {
                     VodPosterCard({
                       item: vod,
                       cardWidth: 146,
-                      cardHeight: 196,
-                      topBadge: this.resolveSourceBadge(vod),
+                      cardHeight: 200,
+                      topBadge: '',
+                      titleAlign: TextAlign.Center,
                       deleteMode: this.homeRec === 2 && this.hotVodDelete,
                       accentColor: this.theme().primary,
                       onCardClick: () => this.openVodItem(vod, this.homeRec === 2),
@@ -884,7 +880,7 @@ struct Home {
                     })
                   }, (vod: VodInfo, idx: number) => `${vod.sourceKey || ''}_${vod.id}_${idx}`)
                 }
-                .padding({ left: 24, right: 24, top: 6, bottom: 12 })
+                .padding({ left: 28, right: 28, top: 14, bottom: 12 })
               }
               .scrollable(ScrollDirection.Horizontal)
               .scrollBar(BarState.Off)
@@ -899,8 +895,10 @@ struct Home {
                     VodPosterCard({
                       item: vod,
                       cardWidth: 0,
-                      cardHeight: 174,
-                      topBadge: this.resolveSourceBadge(vod),
+                      cardHeight: 0,
+                      aspectRatioValue: 0.72,
+                      topBadge: '',
+                      titleAlign: TextAlign.Center,
                       deleteMode: this.homeRec === 2 && this.hotVodDelete,
                       accentColor: this.theme().primary,
                       onCardClick: () => this.openVodItem(vod, this.homeRec === 2),
@@ -916,44 +914,18 @@ struct Home {
                 }, (vod: VodInfo, idx: number) => `${vod.sourceKey || ''}_${vod.id}_${idx}`)
               }
               .columnsTemplate('1fr 1fr 1fr 1fr 1fr')
-              .columnsGap(12)
-              .rowsGap(12)
+              .columnsGap(10)
+              .rowsGap(10)
               .width('100%')
               .layoutWeight(1)
-              .padding({ left: 24, right: 24, top: 4, bottom: 12 })
+              .padding({ left: 28, right: 28, top: 12, bottom: 12 })
             }
           }
           .width('100%')
           .layoutWeight(1)
         } else {
-          // --- Inline Category Grid (`fragment_grid.xml`) ---
+          // --- Inline Category Grid (`fragment_grid.xml`: 5-col clean poster grid) ---
           Column() {
-            Row({ space: 8 }) {
-              Text(this.gridStatus)
-                .fontSize(12)
-                .fontColor('#CCFFFFFF')
-                .layoutWeight(1)
-              if (this.currentCategory() !== undefined && this.currentCategory()!.filters.length > 0) {
-                Row({ space: 4 }) {
-                  Image($r('app.media.icon_filter'))
-                    .width(14)
-                    .height(14)
-                    .fillColor('#FFFFFF')
-                  Text(this.activeFilterCount() > 0 ? `筛选 (${this.activeFilterCount()})` : '筛选')
-                    .fontSize(12)
-                    .fontColor('#FFFFFF')
-                }
-                .height(28)
-                .padding({ left: 10, right: 10 })
-                .backgroundColor(this.activeFilterCount() > 0 ? this.theme().primary70 : '#803D3D3D')
-                .borderRadius(14)
-                .onClick(() => this.showFilterDialog = true)
-              }
-            }
-            .width('100%')
-            .padding({ left: 24, right: 24, top: 2, bottom: 6 })
-            .alignItems(VerticalAlign.Center)
-
             if (this.gridItems.length === 0) {
               Column({ space: 8 }) {
                 Image($r('app.media.icon_empty'))
@@ -963,7 +935,7 @@ struct Home {
                 Text(this.gridLoading ? '正在加载分类内容...' : (this.gridStatus.length > 0 ? this.gridStatus : '该分类暂无内容'))
                   .fontSize(14)
                   .fontColor('#B3FFFFFF')
-                  .padding({ left: 24, right: 24 })
+                  .padding({ left: 28, right: 28 })
                   .textAlign(TextAlign.Center)
               }
               .width('100%')
@@ -976,9 +948,11 @@ struct Home {
                     VodPosterCard({
                       item: vod,
                       cardWidth: 0,
-                      cardHeight: 174,
-                      topBadge: vod.year !== undefined && vod.year > 0 ? `${vod.year}` : (vod.area || ''),
-                      secondaryBadge: vod.lang || '',
+                      cardHeight: 0,
+                      aspectRatioValue: 0.72,
+                      topBadge: '',
+                      secondaryBadge: '',
+                      titleAlign: TextAlign.Center,
                       accentColor: this.theme().primary,
                       onCardClick: () => this.openVodItem(vod, false),
                       onCardLongPress: () => {
@@ -989,11 +963,11 @@ struct Home {
                 }, (vod: VodInfo, idx: number) => `g_${vod.id}_${vod.name}_${idx}`)
               }
               .columnsTemplate('1fr 1fr 1fr 1fr 1fr')
-              .columnsGap(12)
-              .rowsGap(12)
+              .columnsGap(10)
+              .rowsGap(10)
               .width('100%')
               .layoutWeight(1)
-              .padding({ left: 24, right: 24, bottom: 12 })
+              .padding({ left: 28, right: 28, top: 10, bottom: 12 })
               .onReachEnd(() => this.loadNextGridPage())
             }
           }

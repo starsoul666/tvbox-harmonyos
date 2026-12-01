@@ -44,6 +44,7 @@ struct Detail {
   private previewSession: PlaybackSession = new PlaybackSession();
   private previewController: XComponentController = new XComponentController();
   private quickSearchSeq: number = 0;
+  private previewClockTimer: number = -1;
 
   @State sourceKey: string = '';
   @State sourceName: string = '';
@@ -59,6 +60,9 @@ struct Detail {
   @State isFavorite: boolean = false;
   @State showPreview: boolean = true;
   @State previewActive: boolean = false;
+  @State previewPosMs: number = 0;
+  @State previewDurMs: number = 0;
+  @State previewClock: string = '';
   @State themeSelect: number = 0;
 
   // Modals
@@ -73,12 +77,46 @@ struct Detail {
   @State pushPort: string = '9978';
 
   aboutToAppear(): void {
+    this.updatePreviewClock();
+    this.previewClockTimer = setInterval(() => {
+      this.updatePreviewClock();
+    }, 1000);
+    this.previewSession.onTimeUpdate = (posMs: number) => {
+      this.previewPosMs = posMs;
+    };
+    this.previewSession.onDurationUpdate = (durMs: number) => {
+      this.previewDurMs = durMs;
+    };
     this.initPage();
   }
 
   aboutToDisappear(): void {
     this.quickSearchSeq++;
+    if (this.previewClockTimer !== -1) {
+      clearInterval(this.previewClockTimer);
+      this.previewClockTimer = -1;
+    }
     this.previewSession.release();
+  }
+
+  private updatePreviewClock(): void {
+    const now = new Date();
+    const h24 = now.getHours();
+    const suffix = h24 >= 12 ? 'PM' : 'AM';
+    const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+    const hh = h12 < 10 ? `0${h12}` : `${h12}`;
+    const mm = now.getMinutes() < 10 ? `0${now.getMinutes()}` : `${now.getMinutes()}`;
+    this.previewClock = `${hh}:${mm} ${suffix}`;
+  }
+
+  private formatPreviewTime(ms: number): string {
+    const totalSec = Math.max(0, Math.floor(ms / 1000));
+    const h = Math.floor(totalSec / 3600);
+    const m = Math.floor((totalSec % 3600) / 60);
+    const s = totalSec % 60;
+    const mm = m < 10 ? `0${m}` : `${m}`;
+    const ss = s < 10 ? `0${s}` : `${s}`;
+    return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
   }
 
   onPageShow(): void {
@@ -237,7 +275,7 @@ struct Detail {
 
   rangeGroups(): SeriesRangeGroup[] {
     const total = this.rawEpisodes().length;
-    if (total <= 20) {
+    if (total === 0) {
       return [];
     }
     const step = total > 200 ? 50 : 20;
@@ -271,10 +309,11 @@ struct Detail {
   }
 
   isEpisodeActive(ep: VodSeries): boolean {
-    if (this.selectedFlag !== this.lastPlayedFlag) {
-      return false;
+    const idx = this.originalIndexOf(ep);
+    if (this.lastPlayedFlag.length > 0 && this.lastPlayedIndex >= 0) {
+      return this.selectedFlag === this.lastPlayedFlag && idx === this.lastPlayedIndex;
     }
-    return this.originalIndexOf(ep) === this.lastPlayedIndex;
+    return idx === 0;
   }
 
   toggleReverseSort(): void {
@@ -420,18 +459,18 @@ struct Detail {
   }
 
   @Builder
-  actionPill(text: string, primary: boolean, onTap: () => void) {
+  actionPill(text: string, highlight: boolean, onTap: () => void) {
     Text(text)
-      .height(32)
+      .height(34)
       .constraintSize({ minWidth: 68 })
-      .padding({ left: 12, right: 12 })
+      .padding({ left: 16, right: 16 })
       .fontSize(13)
       .fontWeight(FontWeight.Medium)
-      .fontColor('#FFFFFF')
+      .fontColor(highlight ? this.theme().primarySoft : '#F2FFFFFF')
       .textAlign(TextAlign.Center)
-      .backgroundColor(primary ? this.theme().primary70 : '#803D3D3D')
-      .borderRadius(16)
-      .border(primary ? { width: 1, color: '#FFFFFF' } : { width: 0 })
+      .backgroundColor('#99242426')
+      .borderRadius(17)
+      .border({ width: 0.5, color: '#1AFFFFFF' })
       .focusable(true)
       .onClick(() => onTap())
   }
@@ -442,9 +481,9 @@ struct Detail {
 
       Column() {
         // --- Top 2-pane (`topLayout` in `activity_detail.xml`) ---
-        Row({ space: 16 }) {
-          // Left: Poster OR embedded 16:9 preview player
-          Stack({ alignContent: Alignment.BottomEnd }) {
+        Row({ space: 18 }) {
+          // Left: Wide 16:9 embedded preview player (when `showPreview`) or portrait poster
+          Stack({ alignContent: Alignment.TopEnd }) {
             if (this.showPreview && this.previewActive) {
               PlayerSurface({
                 session: this.previewSession,
@@ -452,116 +491,90 @@ struct Detail {
               })
                 .width('100%')
                 .height('100%')
-                .borderRadius(10)
-                .clip(true)
             } else if (this.vod !== null && this.vod.pic !== undefined && this.vod.pic.length > 0) {
               Image(resolveImageDisplayUrl(this.vod.pic, localServerService.isRunning() ? localServerService.getLocalBaseUrl() : ''))
                 .width('100%')
                 .height('100%')
                 .objectFit(ImageFit.Cover)
-                .borderRadius(10)
             } else {
               Column() {
                 Image($r('app.media.icon_film'))
-                  .width(42)
-                  .height(42)
-                  .fillColor('#80FFFFFF')
+                  .width(46)
+                  .height(46)
+                  .fillColor('#66FFFFFF')
               }
               .width('100%')
               .height('100%')
               .justifyContent(FlexAlign.Center)
-              .backgroundColor('#80181A20')
-              .borderRadius(10)
+              .backgroundColor('#CC181A1E')
             }
 
             if (this.showPreview && this.previewActive) {
-              Text('点击全屏')
-                .fontSize(10)
-                .fontColor('#FFFFFF')
-                .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-                .margin(6)
-                .backgroundColor('#99000000')
-                .borderRadius(4)
+              Row({ space: 6 }) {
+                Text(`${this.formatPreviewTime(this.previewPosMs)} | ${this.formatPreviewTime(this.previewDurMs)}`)
+                  .fontSize(11)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor('#FFFFFF')
+                Text(this.previewClock)
+                  .fontSize(11)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor('#FFFFFF')
+              }
+              .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+              .margin({ top: 6, right: 6 })
+              .backgroundColor('#99000000')
+              .borderRadius(10)
             }
           }
-          .width(this.showPreview && this.previewActive ? 276 : 126)
-          .height(172)
-          .padding(1.5)
-          .backgroundColor('#36FFFFFF')
-          .borderRadius(11)
+          .width(this.showPreview ? '43%' : 136)
+          .height(190)
+          .backgroundColor('#000000')
+          .borderRadius(6)
+          .clip(true)
+          .focusable(true)
           .onClick(() => this.playEpisode())
 
-          // Right: Title, metadata, actor/director, desc, 6 action pills
+          // Right: Title, metadata, actors, synopsis, 5 action pills + link icon
           Column() {
-            Row({ space: 8 }) {
-              Text(this.vod !== null ? this.vod.name : '加载中...')
-                .fontSize(20)
-                .fontWeight(FontWeight.Bold)
-                .fontColor('#FFFFFF')
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .layoutWeight(1)
+            Text(this.vod !== null ? this.vod.name : '加载中...')
+              .fontSize(22)
+              .fontWeight(FontWeight.Bold)
+              .fontColor('#FFFFFF')
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .width('100%')
 
-              Row() {
-                Image($r('app.media.v_back'))
-                  .width(18)
-                  .height(18)
-                  .fillColor('#FFFFFF')
-              }
-              .width(32)
-              .height(32)
-              .justifyContent(FlexAlign.Center)
-              .backgroundColor('#55000000')
-              .borderRadius(16)
-              .onClick(() => router.back())
-            }
-            .width('100%')
-            .alignItems(VerticalAlign.Center)
-
-            // Metadata inline row (site / year / area / lang / type)
-            Row({ space: 10 }) {
+            // Metadata inline row (site / year / area)
+            Row({ space: 12 }) {
               if (this.sourceName.length > 0) {
-                Text(`站源：${this.sourceName}`).fontSize(12).fontColor('#CCFFFFFF')
+                Text(this.sourceName).fontSize(12.5).fontColor('#E6FFFFFF')
               }
               if (this.vod !== null && this.vod.year !== undefined && this.vod.year > 0) {
-                Text(`年份：${this.vod.year}`).fontSize(12).fontColor('#CCFFFFFF')
+                Text(`年份: ${this.vod.year}`).fontSize(12.5).fontColor('#E6FFFFFF')
               }
               if (this.vod !== null && this.vod.area !== undefined && this.vod.area.length > 0) {
-                Text(`地区：${this.vod.area}`).fontSize(12).fontColor('#CCFFFFFF')
-              }
-              if (this.vod !== null && this.vod.type !== undefined && this.vod.type.length > 0) {
-                Text(`类型：${this.vod.type}`).fontSize(12).fontColor('#CCFFFFFF')
+                Text(`地区: ${this.vod.area}`).fontSize(12.5).fontColor('#E6FFFFFF')
               }
             }
             .width('100%')
-            .margin({ top: 4 })
+            .margin({ top: 6 })
 
             if (this.vod !== null && this.vod.actor !== undefined && this.vod.actor.length > 0) {
-              Text(`演员：${this.vod.actor}`)
-                .fontSize(12)
-                .fontColor('#CCFFFFFF')
+              Text(`演员: ${this.vod.actor}`)
+                .fontSize(12.5)
+                .fontColor('#D9FFFFFF')
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .width('100%')
-                .margin({ top: 3 })
+                .margin({ top: 4 })
             }
 
-            if (this.vod !== null && this.vod.director !== undefined && this.vod.director.length > 0) {
-              Text(`导演：${this.vod.director}`)
-                .fontSize(12)
-                .fontColor('#CCFFFFFF')
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .width('100%')
-                .margin({ top: 3 })
-            }
-
-            Text(this.cleanDesc().length > 0 ? `简介：${this.cleanDesc()}` : (this.statusText || '暂无简介'))
-              .fontSize(11.5)
-              .fontColor('#B3FFFFFF')
-              .maxLines(3)
+            Text(this.cleanDesc().length > 0 ? this.cleanDesc() : (this.statusText || '暂无简介'))
+              .fontSize(12.5)
+              .fontColor('#D9FFFFFF')
+              .maxLines(4)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .lineHeight(16)
+              .lineHeight(18)
               .width('100%')
               .margin({ top: 4 })
               .onClick(() => {
@@ -572,27 +585,27 @@ struct Detail {
 
             Blank()
 
-            // 6 Android `button_detail_all` pills + Link Copy icon
+            // 5 Android `button_detail_all` pills + Link Copy icon (matches screenshot 1:1)
             Scroll() {
-              Row({ space: 8 }) {
-                this.actionPill('播放', true, () => this.playEpisode())
-                this.actionPill('快速搜索', false, () => this.openQuickSearch())
-                this.actionPill(this.reverseSort ? '倒序' : '正序', false, () => this.toggleReverseSort())
+              Row({ space: 10 }) {
+                this.actionPill('快搜', false, () => this.openQuickSearch())
+                this.actionPill(this.reverseSort ? '正序' : '倒序', false, () => this.toggleReverseSort())
                 this.actionPill('推送', false, () => this.pushDialogVisible = true)
                 this.actionPill('简介', false, () => this.descDialogVisible = true)
-                this.actionPill(this.isFavorite ? '已收藏' : '收藏', this.isFavorite, () => this.toggleFavorite())
+                this.actionPill(this.isFavorite ? '★ 已收藏' : '☆ 收藏', this.isFavorite, () => this.toggleFavorite())
 
                 Row() {
                   Image($r('app.media.button_detail_link'))
-                    .width(18)
-                    .height(18)
+                    .width(20)
+                    .height(20)
                     .fillColor('#FFFFFF')
                 }
-                .width(32)
-                .height(32)
+                .width(34)
+                .height(34)
                 .justifyContent(FlexAlign.Center)
-                .backgroundColor('#803D3D3D')
-                .borderRadius(16)
+                .backgroundColor(Color.Transparent)
+                .borderRadius(17)
+                .focusable(true)
                 .onClick(() => this.copyCurrentPlayUrl())
               }
             }
@@ -600,12 +613,12 @@ struct Detail {
             .scrollBar(BarState.Off)
             .width('100%')
           }
-          .height(172)
+          .height(190)
           .layoutWeight(1)
           .alignItems(HorizontalAlign.Start)
         }
         .width('100%')
-        .padding({ left: 26, right: 26, top: 14, bottom: 8 })
+        .padding({ left: 28, right: 28, top: 16, bottom: 10 })
 
         // --- Bottom Playlist Section (`mGridViewFlag`, `mSeriesGroupView`, `mGridView`) ---
         if (this.vod === null || this.vod.seriesFlags.length === 0) {
@@ -622,83 +635,106 @@ struct Detail {
           .layoutWeight(1)
           .justifyContent(FlexAlign.Center)
         } else {
-          // 1. Play flags (`mGridViewFlag`)
+          // 1. Play flags (`mGridViewFlag`): dark pills with red bottom underline on selected
           Scroll() {
             Row({ space: 8 }) {
               ForEach(this.vod.seriesFlags, (flag: VodSeriesFlag) => {
-                Text(flag.name)
-                  .height(32)
-                  .padding({ left: 14, right: 14 })
-                  .fontSize(13)
-                  .fontWeight(this.selectedFlag === flag.name ? FontWeight.Bold : FontWeight.Normal)
-                  .fontColor('#FFFFFF')
-                  .backgroundColor(this.selectedFlag === flag.name ? this.theme().primary70 : '#803D3D3D')
-                  .borderRadius(8)
-                  .border(this.selectedFlag === flag.name ? { width: 1.5, color: '#FFFFFF' } : { width: 0 })
-                  .onClick(() => {
-                    this.selectedFlag = flag.name;
-                    this.selectedGroupIndex = 0;
-                  })
+                Column() {
+                  Text(flag.name)
+                    .fontSize(13.5)
+                    .fontWeight(this.selectedFlag === flag.name ? FontWeight.Medium : FontWeight.Normal)
+                    .fontColor(this.selectedFlag === flag.name ? '#FFFFFF' : '#CCFFFFFF')
+                    .maxLines(1)
+                  Row()
+                    .width(this.selectedFlag === flag.name ? 36 : 0)
+                    .height(2.5)
+                    .margin({ top: 3 })
+                    .backgroundColor(this.theme().primary)
+                    .borderRadius(1.5)
+                }
+                .height(38)
+                .padding({ left: 14, right: 14 })
+                .justifyContent(FlexAlign.Center)
+                .alignItems(HorizontalAlign.Center)
+                .backgroundColor('#99242426')
+                .borderRadius(8)
+                .focusable(true)
+                .onClick(() => {
+                  this.selectedFlag = flag.name;
+                  this.selectedGroupIndex = 0;
+                })
               }, (flag: VodSeriesFlag) => flag.name)
             }
-            .padding({ left: 26, right: 26 })
+            .padding({ left: 28, right: 28 })
           }
           .scrollable(ScrollDirection.Horizontal)
           .scrollBar(BarState.Off)
           .width('100%')
-          .height(36)
+          .height(42)
 
-          // 2. Series range groups (`mSeriesGroupView`)
+          // 2. Series range groups (`mSeriesGroupView`): compact dark pills with red underline
           if (this.rangeGroups().length > 0) {
             Scroll() {
               Row({ space: 8 }) {
                 ForEach(this.rangeGroups(), (grp: SeriesRangeGroup, gIdx: number) => {
-                  Text(grp.label)
-                    .height(28)
-                    .padding({ left: 12, right: 12 })
-                    .fontSize(12)
-                    .fontColor('#FFFFFF')
-                    .backgroundColor(this.selectedGroupIndex === gIdx ? this.theme().primary40 : '#663D3D3D')
-                    .borderRadius(6)
-                    .border(this.selectedGroupIndex === gIdx ? { width: 1, color: '#FFFFFF' } : { width: 0 })
-                    .onClick(() => this.selectedGroupIndex = gIdx)
+                  Column() {
+                    Text(grp.label)
+                      .fontSize(12.5)
+                      .fontColor(this.selectedGroupIndex === gIdx ? '#FFFFFF' : '#CCFFFFFF')
+                    Row()
+                      .width(this.selectedGroupIndex === gIdx ? 18 : 0)
+                      .height(2.5)
+                      .margin({ top: 2 })
+                      .backgroundColor(this.theme().primary)
+                      .borderRadius(1.5)
+                  }
+                  .height(32)
+                  .padding({ left: 12, right: 12 })
+                  .justifyContent(FlexAlign.Center)
+                  .alignItems(HorizontalAlign.Center)
+                  .backgroundColor('#99242426')
+                  .borderRadius(6)
+                  .focusable(true)
+                  .onClick(() => this.selectedGroupIndex = gIdx)
                 }, (grp: SeriesRangeGroup) => grp.label)
               }
-              .padding({ left: 26, right: 26 })
+              .padding({ left: 28, right: 28 })
             }
             .scrollable(ScrollDirection.Horizontal)
             .scrollBar(BarState.Off)
             .width('100%')
-            .height(32)
+            .height(36)
             .margin({ top: 6 })
           }
 
-          // 3. 6-column Episode Grid (`mGridView`)
+          // 3. 6-column Episode Grid (`mGridView`): dark cards, theme-red text for active episode
           Grid() {
             ForEach(this.visibleEpisodes(), (ep: VodSeries, idx: number) => {
               GridItem() {
                 Text(ep.name)
                   .width('100%')
-                  .height(36)
-                  .fontSize(13)
-                  .fontColor('#FFFFFF')
+                  .height(38)
+                  .fontSize(13.5)
+                  .fontWeight(this.isEpisodeActive(ep) ? FontWeight.Medium : FontWeight.Normal)
+                  .fontColor(this.isEpisodeActive(ep) ? this.theme().primary : '#E6FFFFFF')
                   .textAlign(TextAlign.Center)
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
                   .padding({ left: 8, right: 8 })
-                  .backgroundColor(this.isEpisodeActive(ep) ? this.theme().primary70 : '#803D3D3D')
+                  .backgroundColor('#99242426')
                   .borderRadius(8)
-                  .border(this.isEpisodeActive(ep) ? { width: 1.5, color: '#FFFFFF' } : { width: 0 })
+                  .border({ width: 0.5, color: '#1AFFFFFF' })
+                  .focusable(true)
                   .onClick(() => this.playEpisode(ep))
               }
             }, (ep: VodSeries, idx: number) => `${this.selectedFlag}_${ep.name}_${idx}`)
           }
           .columnsTemplate('1fr 1fr 1fr 1fr 1fr 1fr')
-          .columnsGap(8)
-          .rowsGap(8)
+          .columnsGap(10)
+          .rowsGap(10)
           .width('100%')
           .layoutWeight(1)
-          .padding({ left: 26, right: 26, top: 8, bottom: 14 })
+          .padding({ left: 28, right: 28, top: 8, bottom: 14 })
         }
       }
       .width('100%')

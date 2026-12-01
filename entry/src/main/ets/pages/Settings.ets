@@ -53,13 +53,14 @@ struct Settings {
   @State homeShowSource: boolean = true;
   @State homeDefaultShow: boolean = false;
   @State homeRec: number = 1;
-  @State homeNum: number = 0;
-  @State homeSearchPosition: boolean = false;
+  @State homeNum: number = 4;
+  @State homeSearchPosition: boolean = true;
   @State homeMenuPosition: boolean = true;
   @State playScale: number = 0;
   @State playType: number = 1;
   @State playRender: number = 0;
   @State ijkCodec: string = '硬解码';
+  @State ijkCachePlay: boolean = false;
   @State backgroundPlay: number = 0;
   @State showPreview: boolean = true;
   @State videoPurify: boolean = true;
@@ -157,13 +158,14 @@ struct Settings {
     this.homeShowSource = await settingsStore.get<boolean>(HawkConfig.HOME_SHOW_SOURCE, true);
     this.homeDefaultShow = await settingsStore.get<boolean>(HawkConfig.HOME_DEFAULT_SHOW, false);
     this.homeRec = await settingsStore.get<number>(HawkConfig.HOME_REC, 1);
-    this.homeNum = await settingsStore.get<number>(HawkConfig.HOME_NUM, 0);
-    this.homeSearchPosition = await settingsStore.get<boolean>(HawkConfig.HOME_SEARCH_POSITION, false);
+    this.homeNum = await settingsStore.get<number>(HawkConfig.HOME_NUM, 4);
+    this.homeSearchPosition = await settingsStore.get<boolean>(HawkConfig.HOME_SEARCH_POSITION, true);
     this.homeMenuPosition = await settingsStore.get<boolean>(HawkConfig.HOME_MENU_POSITION, true);
     this.playScale = await settingsStore.get<number>(HawkConfig.PLAY_SCALE, 0);
     this.playType = await settingsStore.get<number>(HawkConfig.PLAY_TYPE, 1);
     this.playRender = await settingsStore.get<number>(HawkConfig.PLAY_RENDER, 0);
     this.ijkCodec = await settingsStore.get<string>(HawkConfig.IJK_CODEC, '硬解码');
+    this.ijkCachePlay = await settingsStore.get<boolean>(HawkConfig.IJK_CACHE_PLAY, false);
     this.backgroundPlay = await settingsStore.get<number>(HawkConfig.BACKGROUND_PLAY_TYPE, 0);
     this.showPreview = await settingsStore.get<boolean>(HawkConfig.SHOW_PREVIEW, true);
     this.videoPurify = await settingsStore.get<boolean>(HawkConfig.VIDEO_PURIFY, true);
@@ -335,27 +337,27 @@ struct Settings {
   settingTile(label: string, value: string, onTap: () => void) {
     Row() {
       Text(label)
-        .fontSize(14)
-        .fontColor('#FFFFFF')
+        .fontSize(15)
+        .fontColor('#F2FFFFFF')
         .maxLines(1)
       Blank()
       if (value.length > 0) {
         Text(value)
-          .fontSize(13)
-          .fontColor('#CCFFFFFF')
+          .fontSize(14)
+          .fontColor('#E6FFFFFF')
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .constraintSize({ maxWidth: 110 })
+          .margin({ left: 8 })
       }
       Text('>')
         .fontSize(14)
-        .fontColor('#99FFFFFF')
+        .fontColor('#CCFFFFFF')
         .margin({ left: 6 })
     }
-    .height(42)
+    .height(44)
     .layoutWeight(1)
-    .padding({ left: 12, right: 12 })
-    .backgroundColor('#803D3D3D')
+    .padding({ left: 14, right: 14 })
+    .backgroundColor('#99222224')
     .borderRadius(6)
     .alignItems(VerticalAlign.Center)
     .focusable(true)
@@ -367,16 +369,9 @@ struct Settings {
       AppBackdrop()
 
       Column() {
-        // --- Android `fragment_model.xml` Header ---
-        Row({ space: 10 }) {
-          Row() {
-            Image($r('app.media.v_back')).width(18).height(18).fillColor('#FFFFFF')
-          }
-          .width(34).height(34).justifyContent(FlexAlign.Center)
-          .backgroundColor('#55000000').borderRadius(17)
-          .onClick(() => router.back())
-
-          Row().width(4).height(24).backgroundColor(this.theme().primary).borderRadius(2)
+        // --- Android `fragment_model.xml` Header: Red accent bar + 设置 ---
+        Row({ space: 8 }) {
+          Row().width(3.5).height(22).backgroundColor(this.theme().primary).borderRadius(2)
           Text(this.labels().title)
             .fontSize(22).fontWeight(FontWeight.Bold).fontColor('#FFFFFF')
           Blank()
@@ -385,47 +380,53 @@ struct Settings {
           }
         }
         .width('100%')
-        .padding({ left: 24, right: 24, top: 12, bottom: 8 })
+        .padding({ left: 28, right: 28, top: 14, bottom: 10 })
         .alignItems(VerticalAlign.Center)
 
         // --- Scrollable 2-Column Android Tile Grid (`fragment_model.xml`) ---
         Scroll() {
           Column({ space: 8 }) {
-            // Row 0: Config URL (`llApi`) + History Icon (`llApiHistory`)
+            // Row 0: Config URL (`llApi`, right-aligned URL) + History Icon (`llApiHistory`)
             Row({ space: 8 }) {
               Row() {
-                Text('配置地址').fontSize(14).fontWeight(FontWeight.Medium).fontColor('#FFFFFF').margin({ right: 10 })
+                Text('配置地址').fontSize(15).fontColor('#F2FFFFFF').margin({ right: 16 })
                 Text(this.apiUrl.length > 0 ? this.apiUrl : '点击输入数据源 / 直播 / EPG / 代理地址')
-                  .fontSize(13).fontColor(this.apiUrl.length > 0 ? '#E6FFFFFF' : '#99FFFFFF')
-                  .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+                  .fontSize(14)
+                  .fontColor(this.apiUrl.length > 0 ? '#F2FFFFFF' : '#80FFFFFF')
+                  .textAlign(TextAlign.End)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .layoutWeight(1)
               }
-              .height(44).layoutWeight(1).padding({ left: 14, right: 14 })
-              .backgroundColor('#803D3D3D').borderRadius(6).alignItems(VerticalAlign.Center)
+              .height(44).layoutWeight(1).padding({ left: 14, right: 16 })
+              .backgroundColor('#99222224').borderRadius(6).alignItems(VerticalAlign.Center)
+              .focusable(true)
               .onClick(() => this.openApiDialog())
 
               Row() {
                 Image($r('app.media.hm_history')).width(22).height(22).fillColor('#FFFFFF')
               }
-              .width(48).height(44).justifyContent(FlexAlign.Center)
-              .backgroundColor('#803D3D3D').borderRadius(6)
+              .width(46).height(44).justifyContent(FlexAlign.Center)
+              .backgroundColor('#99222224').borderRadius(6)
+              .focusable(true)
               .onClick(() => this.openHistoryModal('数据源历史', HawkConfig.API_HISTORY, this.apiHistory))
             }.width('100%')
 
-            // Section Headers side-by-side: 首页设置 | 播放设置
-            Row({ space: 10 }) {
-              Row({ space: 6 }) {
-                Image($r('app.media.set_hm')).width(18).height(18).fillColor('#FFFFFF')
-                Text('首页设置').fontSize(15).fontWeight(FontWeight.Bold).fontColor('#FFFFFF')
-              }.layoutWeight(1).padding({ top: 6 })
+            // Section Headers side-by-side: 首页 | 播放器 (theme-accent icons!)
+            Row({ space: 12 }) {
+              Row({ space: 8 }) {
+                Image($r('app.media.set_hm')).width(22).height(22).fillColor(this.theme().primary)
+                Text('首页').fontSize(16).fontWeight(FontWeight.Bold).fontColor('#FFFFFF')
+              }.layoutWeight(1).padding({ top: 6, bottom: 2 }).alignItems(VerticalAlign.Center)
 
-              Row({ space: 6 }) {
-                Image($r('app.media.set_play')).width(18).height(18).fillColor('#FFFFFF')
-                Text('播放设置').fontSize(15).fontWeight(FontWeight.Bold).fontColor('#FFFFFF')
-              }.layoutWeight(1).padding({ top: 6 })
+              Row({ space: 8 }) {
+                Image($r('app.media.set_play')).width(22).height(22).fillColor(this.theme().primary)
+                Text('播放器').fontSize(16).fontWeight(FontWeight.Bold).fontColor('#FFFFFF')
+              }.layoutWeight(1).padding({ top: 6, bottom: 2 }).alignItems(VerticalAlign.Center)
             }.width('100%')
 
-            // Row 1: 数据源 | 详情页预览
-            Row({ space: 10 }) {
+            // Row 1: 数据源 | 窗口预览
+            Row({ space: 12 }) {
               this.settingTile('数据源', this.homeSourceName(), () => {
                 if (this.sources.length === 0) {
                   promptAction.showToast({ message: '请先加载数据源配置' });
@@ -433,30 +434,30 @@ struct Settings {
                   this.sourceModalVisible = true;
                 }
               })
-              this.settingTile('详情页预览', this.showPreview ? '开' : '关', async () => {
+              this.settingTile('窗口预览', this.showPreview ? '开启' : '关闭', async () => {
                 this.showPreview = !this.showPreview;
                 await settingsStore.put(HawkConfig.SHOW_PREVIEW, this.showPreview);
               })
             }.width('100%')
 
-            // Row 2: [首页源展示 | 图标位置] | [画面比例 | 后台播放]
-            Row({ space: 10 }) {
+            // Row 2: [数据源显示 | 按钮位置] | [画面缩放 | 后台]
+            Row({ space: 12 }) {
               Row({ space: 8 }) {
-                this.settingTile('首页源展示', this.homeShowSource ? '开' : '关', async () => {
+                this.settingTile('数据源显示', this.homeShowSource ? '开启' : '关闭', async () => {
                   this.homeShowSource = !this.homeShowSource;
                   await settingsStore.put(HawkConfig.HOME_SHOW_SOURCE, this.homeShowSource);
                 })
-                this.settingTile('图标位置', '', () => this.homeIconModalVisible = true)
+                this.settingTile('按钮位置', '', () => this.homeIconModalVisible = true)
               }.layoutWeight(1)
 
               Row({ space: 8 }) {
-                this.settingTile('画面比例', this.optionLabel(ScaleOptions, this.playScale), () => {
-                  this.showPicker('画面比例', ScaleOptions, this.playScale, async (idx: number) => {
+                this.settingTile('画面缩放', this.optionLabel(ScaleOptions, this.playScale), () => {
+                  this.showPicker('画面缩放', ScaleOptions, this.playScale, async (idx: number) => {
                     this.playScale = idx;
                     await settingsStore.put(HawkConfig.PLAY_SCALE, idx);
                   });
                 })
-                this.settingTile('后台播放', this.optionLabel(BackgroundPlayOptions, this.backgroundPlay), () => {
+                this.settingTile('后台', this.optionLabel(BackgroundPlayOptions, this.backgroundPlay), () => {
                   this.showPicker('后台播放', BackgroundPlayOptions, this.backgroundPlay, async (idx: number) => {
                     this.backgroundPlay = idx;
                     await settingsStore.put(HawkConfig.BACKGROUND_PLAY_TYPE, idx);
@@ -465,16 +466,16 @@ struct Settings {
               }.layoutWeight(1)
             }.width('100%')
 
-            // Row 3: [首页推荐 | 历史条数] | [播放器 | 解码方式]
-            Row({ space: 10 }) {
+            // Row 3: [推荐 | 历史条数] | [播放器 | IJK解码]
+            Row({ space: 12 }) {
               Row({ space: 8 }) {
-                this.settingTile('首页推荐', this.optionLabel(HomeRecOptions, this.homeRec), () => {
+                this.settingTile('推荐', this.optionLabel(HomeRecOptions, this.homeRec), () => {
                   this.showPicker('首页推荐', HomeRecOptions, this.homeRec, async (idx: number) => {
                     this.homeRec = idx;
                     await settingsStore.put(HawkConfig.HOME_REC, idx);
                   });
                 })
-                this.settingTile('历史条数', `${HomeNumValues[this.homeNum] || 20}条`, () => {
+                this.settingTile('历史条数', `${HomeNumValues[this.homeNum] || 100}条`, () => {
                   this.showPicker('历史条数', HomeNumValues.map((n: number) => `${n}条`), this.homeNum, async (idx: number) => {
                     this.homeNum = idx;
                     await settingsStore.put(HawkConfig.HOME_NUM, idx);
@@ -489,8 +490,8 @@ struct Settings {
                     await settingsStore.put(HawkConfig.PLAY_TYPE, this.playType);
                   });
                 })
-                this.settingTile('解码设置', this.ijkCodec, () => {
-                  this.showPicker('解码设置', IjkCodecOptions, IjkCodecOptions.indexOf(this.ijkCodec), async (idx: number) => {
+                this.settingTile('IJK解码', this.ijkCodec, () => {
+                  this.showPicker('IJK解码', IjkCodecOptions, IjkCodecOptions.indexOf(this.ijkCodec), async (idx: number) => {
                     this.ijkCodec = IjkCodecOptions[idx];
                     await settingsStore.put(HawkConfig.IJK_CODEC, this.ijkCodec);
                   });
@@ -498,26 +499,33 @@ struct Settings {
               }.layoutWeight(1)
             }.width('100%')
 
-            // Row 4: [开机直达直播] | [视频去广告]
-            Row({ space: 10 }) {
-              this.settingTile('启动进入直播', this.homeDefaultShow ? '开' : '关', async () => {
+            // Row 4: [启动时进直播] | [广告过滤 | IJK缓存]
+            Row({ space: 12 }) {
+              this.settingTile('启动时进直播', this.homeDefaultShow ? '开启' : '关闭', async () => {
                 this.homeDefaultShow = !this.homeDefaultShow;
                 await settingsStore.put(HawkConfig.HOME_DEFAULT_SHOW, this.homeDefaultShow);
               })
-              this.settingTile('视频切片去广告', this.videoPurify ? '开' : '关', async () => {
-                this.videoPurify = !this.videoPurify;
-                await settingsStore.put(HawkConfig.VIDEO_PURIFY, this.videoPurify);
-              })
+
+              Row({ space: 8 }) {
+                this.settingTile('广告过滤', this.videoPurify ? '开启' : '关闭', async () => {
+                  this.videoPurify = !this.videoPurify;
+                  await settingsStore.put(HawkConfig.VIDEO_PURIFY, this.videoPurify);
+                })
+                this.settingTile('IJK缓存', this.ijkCachePlay ? '开启' : '关闭', async () => {
+                  this.ijkCachePlay = !this.ijkCachePlay;
+                  await settingsStore.put(HawkConfig.IJK_CACHE_PLAY, this.ijkCachePlay);
+                })
+              }.layoutWeight(1)
             }.width('100%')
 
-            // Section Header: 系统设置
-            Row({ space: 6 }) {
-              Image($r('app.media.set_setting')).width(18).height(18).fillColor('#FFFFFF')
-              Text('系统设置').fontSize(15).fontWeight(FontWeight.Bold).fontColor('#FFFFFF')
-            }.width('100%').padding({ top: 8 })
+            // Section Header: 系统 (theme-accent icon!)
+            Row({ space: 8 }) {
+              Image($r('app.media.set_setting')).width(22).height(22).fillColor(this.theme().primary)
+              Text('系统').fontSize(16).fontWeight(FontWeight.Bold).fontColor('#FFFFFF')
+            }.width('100%').padding({ top: 8, bottom: 2 }).alignItems(VerticalAlign.Center)
 
-            // Row 5: [语言 | 主题] | [换壁纸 | 恢复壁纸]
-            Row({ space: 10 }) {
+            // Row 5: [语言 | 主题] | [换张壁纸 | 重置壁纸]
+            Row({ space: 12 }) {
               Row({ space: 8 }) {
                 this.settingTile('语言', this.optionLabel(LocaleOptions, this.homeLocale), () => {
                   this.showPicker('界面语言', LocaleOptions, this.homeLocale, async (idx: number) => {
@@ -536,7 +544,7 @@ struct Settings {
               }.layoutWeight(1)
 
               Row({ space: 8 }) {
-                this.settingTile('换壁纸', '', async () => {
+                this.settingTile('换张壁纸', '', async () => {
                   const base = apiConfigService.state.wallpaper;
                   if (base.length > 0) {
                     const sep = base.includes('?') ? '&' : '?';
@@ -546,7 +554,7 @@ struct Settings {
                     promptAction.showToast({ message: '当前配置未提供壁纸地址' });
                   }
                 })
-                this.settingTile('恢复壁纸', '', async () => {
+                this.settingTile('重置壁纸', '', async () => {
                   await settingsStore.put(HawkConfig.PIC_IN, '');
                   promptAction.showToast({ message: '已恢复默认壁纸' });
                 })
@@ -554,7 +562,7 @@ struct Settings {
             }.width('100%')
 
             // Row 6: [渲染方式] | [搜索展示]
-            Row({ space: 10 }) {
+            Row({ space: 12 }) {
               this.settingTile('渲染方式', this.optionLabel(RenderOptions, this.playRender), () => {
                 this.showPicker('渲染方式', RenderOptions, this.playRender, async (idx: number) => {
                   this.playRender = idx;
@@ -570,7 +578,7 @@ struct Settings {
             }.width('100%')
 
             // Row 7: [嗅探内核] | [安全DNS]
-            Row({ space: 10 }) {
+            Row({ space: 12 }) {
               this.settingTile('嗅探内核', this.parseWebView ? '系统自带' : '关闭', async () => {
                 this.parseWebView = !this.parseWebView;
                 await settingsStore.put(HawkConfig.PARSE_WEBVIEW, this.parseWebView);
@@ -584,7 +592,7 @@ struct Settings {
             }.width('100%')
 
             // Row 8: [备份还原 | 重置] | [快速搜索 | 关于]
-            Row({ space: 10 }) {
+            Row({ space: 12 }) {
               Row({ space: 8 }) {
                 this.settingTile('备份还原', '', () => {
                   this.backupList = settingsStore.listBackups();
@@ -594,7 +602,7 @@ struct Settings {
               }.layoutWeight(1)
 
               Row({ space: 8 }) {
-                this.settingTile('快速搜索', this.fastSearchMode ? '开' : '关', async () => {
+                this.settingTile('快速搜索', this.fastSearchMode ? '开启' : '关闭', async () => {
                   this.fastSearchMode = !this.fastSearchMode;
                   await settingsStore.put(HawkConfig.FAST_SEARCH_MODE, this.fastSearchMode);
                 })
@@ -603,13 +611,13 @@ struct Settings {
             }.width('100%')
 
             // Row 9: Live & Debug settings
-            Row({ space: 10 }) {
+            Row({ space: 12 }) {
               Row({ space: 8 }) {
-                this.settingTile('换台反转', this.liveChannelReverse ? '开' : '关', async () => {
+                this.settingTile('换台反转', this.liveChannelReverse ? '开启' : '关闭', async () => {
                   this.liveChannelReverse = !this.liveChannelReverse;
                   await settingsStore.put(HawkConfig.LIVE_CHANNEL_REVERSE, this.liveChannelReverse);
                 })
-                this.settingTile('跨分组换台', this.liveCrossGroup ? '开' : '关', async () => {
+                this.settingTile('跨分组换台', this.liveCrossGroup ? '开启' : '关闭', async () => {
                   this.liveCrossGroup = !this.liveCrossGroup;
                   await settingsStore.put(HawkConfig.LIVE_CROSS_GROUP, this.liveCrossGroup);
                 })
@@ -622,7 +630,7 @@ struct Settings {
                     await settingsStore.put(HawkConfig.LIVE_CONNECT_TIMEOUT, idx);
                   });
                 })
-                this.settingTile('调试模式', this.debugOpen ? '开' : '关', async () => {
+                this.settingTile('调试模式', this.debugOpen ? '开启' : '关闭', async () => {
                   this.debugOpen = !this.debugOpen;
                   await settingsStore.put(HawkConfig.DEBUG_OPEN, this.debugOpen);
                 })
@@ -630,13 +638,13 @@ struct Settings {
             }.width('100%')
 
             // Row 10: Live indicators & data cleanup
-            Row({ space: 10 }) {
+            Row({ space: 12 }) {
               Row({ space: 8 }) {
-                this.settingTile('直播时间', this.liveShowTime ? '开' : '关', async () => {
+                this.settingTile('直播时间', this.liveShowTime ? '开启' : '关闭', async () => {
                   this.liveShowTime = !this.liveShowTime;
                   await settingsStore.put(HawkConfig.LIVE_SHOW_TIME, this.liveShowTime);
                 })
-                this.settingTile('跳过加密', this.liveSkipPassword ? '开' : '关', async () => {
+                this.settingTile('跳过加密', this.liveSkipPassword ? '开启' : '关闭', async () => {
                   this.liveSkipPassword = !this.liveSkipPassword;
                   await settingsStore.put(HawkConfig.LIVE_SKIP_PASSWORD, this.liveSkipPassword);
                 })
@@ -654,7 +662,7 @@ struct Settings {
               }.layoutWeight(1)
             }.width('100%')
           }
-          .padding({ left: 24, right: 24, bottom: 20 })
+          .padding({ left: 28, right: 28, bottom: 20 })
         }
         .layoutWeight(1)
         .width('100%')

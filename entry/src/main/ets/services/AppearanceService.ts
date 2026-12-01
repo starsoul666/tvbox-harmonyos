@@ -710,7 +710,7 @@ const ChineseHomeLabels: HomeLabels = {
   history: '历史',
   favorites: '收藏',
   push: '推送',
-  drive: '网盘',
+  drive: '文件',
   apps: '应用',
   settings: '设置'
 };
